@@ -3,9 +3,216 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Hello World</title>
+  <title>Wetter in Ingolstadt</title>
+  <style>
+    :root {
+      --bg: #f3f5f8;
+      --card: #ffffff;
+      --text: #1d2433;
+      --muted: #6b7385;
+      --accent: #2f6fd6;
+      --border: #e2e6ee;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #12151c;
+        --card: #1b2029;
+        --text: #e8ebf2;
+        --muted: #9aa3b5;
+        --accent: #6ea0f5;
+        --border: #2a303c;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 32px 16px 48px;
+    }
+    h1 { margin: 0 0 4px; font-size: 1.8rem; }
+    .sub { color: var(--muted); margin: 0 0 24px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .now {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+    .now .icon { font-size: 4rem; line-height: 1; }
+    .now .temp { font-size: 3.2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .now .desc { font-size: 1.15rem; }
+    .now .feels { color: var(--muted); }
+    .details {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px;
+      margin-top: 20px;
+    }
+    .details div {
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+    }
+    .details span { display: block; color: var(--muted); font-size: 0.85rem; }
+    .details strong { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+    h2 { font-size: 1.1rem; margin: 0 0 12px; }
+    table { width: 100%; border-collapse: collapse; }
+    td { padding: 10px 6px; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+    tr:first-child td { border-top: none; }
+    td.day { font-weight: 600; width: 30%; }
+    td.ico { font-size: 1.4rem; width: 10%; text-align: center; }
+    td.max, td.min, td.rain { text-align: right; }
+    td.min, td.rain { color: var(--muted); }
+    .status { color: var(--muted); }
+    .error { color: #c0392b; }
+    footer { color: var(--muted); font-size: 0.85rem; }
+    footer a { color: var(--accent); }
+  </style>
 </head>
 <body>
-  <h1>Hello World</h1>
+  <main>
+    <h1>Wetter in Ingolstadt</h1>
+    <p class="sub" id="updated">Wetterdaten werden geladen …</p>
+
+    <section class="card" id="current">
+      <p class="status">Bitte einen Moment Geduld.</p>
+    </section>
+
+    <section class="card">
+      <h2>Die nächsten 7 Tage</h2>
+      <table id="forecast"><tbody></tbody></table>
+    </section>
+
+    <footer>
+      Daten: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.
+      Die Seite aktualisiert sich alle 15 Minuten.
+    </footer>
+  </main>
+
+  <script>
+    const LAT = 48.7665;
+    const LON = 11.4258;
+
+    const URL =
+      "https://api.open-meteo.com/v1/forecast" +
+      `?latitude=${LAT}&longitude=${LON}` +
+      "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,is_day" +
+      "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset" +
+      "&timezone=Europe%2FBerlin&forecast_days=7";
+
+    // WMO-Wettercodes → Beschreibung und Symbol
+    const WEATHER = {
+      0:  ["Klar", "☀️", "🌙"],
+      1:  ["Überwiegend klar", "🌤️", "🌙"],
+      2:  ["Teilweise bewölkt", "⛅", "☁️"],
+      3:  ["Bedeckt", "☁️", "☁️"],
+      45: ["Nebel", "🌫️", "🌫️"],
+      48: ["Reifnebel", "🌫️", "🌫️"],
+      51: ["Leichter Nieselregen", "🌦️", "🌧️"],
+      53: ["Nieselregen", "🌦️", "🌧️"],
+      55: ["Starker Nieselregen", "🌧️", "🌧️"],
+      56: ["Gefrierender Nieselregen", "🌧️", "🌧️"],
+      57: ["Starker gefrierender Nieselregen", "🌧️", "🌧️"],
+      61: ["Leichter Regen", "🌦️", "🌧️"],
+      63: ["Regen", "🌧️", "🌧️"],
+      65: ["Starker Regen", "🌧️", "🌧️"],
+      66: ["Gefrierender Regen", "🌧️", "🌧️"],
+      67: ["Starker gefrierender Regen", "🌧️", "🌧️"],
+      71: ["Leichter Schneefall", "🌨️", "🌨️"],
+      73: ["Schneefall", "🌨️", "🌨️"],
+      75: ["Starker Schneefall", "❄️", "❄️"],
+      77: ["Schneegriesel", "🌨️", "🌨️"],
+      80: ["Leichte Regenschauer", "🌦️", "🌧️"],
+      81: ["Regenschauer", "🌧️", "🌧️"],
+      82: ["Heftige Regenschauer", "⛈️", "⛈️"],
+      85: ["Leichte Schneeschauer", "🌨️", "🌨️"],
+      86: ["Starke Schneeschauer", "❄️", "❄️"],
+      95: ["Gewitter", "⛈️", "⛈️"],
+      96: ["Gewitter mit Hagel", "⛈️", "⛈️"],
+      99: ["Schweres Gewitter mit Hagel", "⛈️", "⛈️"],
+    };
+
+    function describe(code, isDay = 1) {
+      const w = WEATHER[code] || ["Unbekannt", "❔", "❔"];
+      return { text: w[0], icon: isDay ? w[1] : w[2] };
+    }
+
+    function windDirection(deg) {
+      const dirs = ["N", "NO", "O", "SO", "S", "SW", "W", "NW"];
+      return dirs[Math.round(deg / 45) % 8];
+    }
+
+    const fmt = (n) => Math.round(n).toLocaleString("de-DE");
+    const time = (iso) => iso.slice(11, 16);
+
+    function renderCurrent(c, d) {
+      const w = describe(c.weather_code, c.is_day);
+      document.getElementById("current").innerHTML = `
+        <div class="now">
+          <div class="icon" aria-hidden="true">${w.icon}</div>
+          <div>
+            <div class="temp">${fmt(c.temperature_2m)} °C</div>
+            <div class="desc">${w.text}</div>
+            <div class="feels">Gefühlt ${fmt(c.apparent_temperature)} °C</div>
+          </div>
+        </div>
+        <div class="details">
+          <div><span>Wind</span><strong>${fmt(c.wind_speed_10m)} km/h ${windDirection(c.wind_direction_10m)}</strong></div>
+          <div><span>Luftfeuchte</span><strong>${c.relative_humidity_2m} %</strong></div>
+          <div><span>Niederschlag</span><strong>${c.precipitation.toLocaleString("de-DE")} mm</strong></div>
+          <div><span>Sonne</span><strong>${time(d.sunrise[0])} – ${time(d.sunset[0])}</strong></div>
+        </div>`;
+    }
+
+    function renderForecast(d) {
+      const rows = d.time.map((day, i) => {
+        const date = new Date(day + "T12:00:00");
+        const label = i === 0 ? "Heute"
+          : i === 1 ? "Morgen"
+          : date.toLocaleDateString("de-DE", { weekday: "long" });
+        const w = describe(d.weather_code[i]);
+        return `
+          <tr>
+            <td class="day">${label}</td>
+            <td class="ico" title="${w.text}" aria-label="${w.text}">${w.icon}</td>
+            <td class="max">${fmt(d.temperature_2m_max[i])} °C</td>
+            <td class="min">${fmt(d.temperature_2m_min[i])} °C</td>
+            <td class="rain">💧 ${d.precipitation_probability_max[i] ?? "–"} %</td>
+          </tr>`;
+      });
+      document.querySelector("#forecast tbody").innerHTML = rows.join("");
+    }
+
+    async function load() {
+      try {
+        const res = await fetch(URL);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        renderCurrent(data.current, data.daily);
+        renderForecast(data.daily);
+        document.getElementById("updated").textContent =
+          "Stand: " + new Date().toLocaleString("de-DE", { dateStyle: "full", timeStyle: "short" }) + " Uhr";
+      } catch (err) {
+        document.getElementById("current").innerHTML =
+          `<p class="error">Die Wetterdaten konnten nicht geladen werden (${err.message}). Bitte Internetverbindung prüfen und die Seite neu laden.</p>`;
+        document.getElementById("updated").textContent = "";
+      }
+    }
+
+    load();
+    setInterval(load, 15 * 60 * 1000);
+  </script>
 </body>
 </html>
