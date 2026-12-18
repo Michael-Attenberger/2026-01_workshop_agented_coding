@@ -1,5 +1,59 @@
 # 2026-01_workshop_agented_coding
-Beispiel aus Workshop Agentisches Coding mit KI vom 18.12.2026
-#
-#
-SSSS
+
+Beispielprojekt aus dem Workshop **„Agentisches Coding mit KI“** vom 18.12.2026.
+Im Workshop entstanden die Projektbeschreibung (SPEC), der Code und die Commits Schritt für Schritt im Dialog mit einem KI-Agenten (Claude Code).
+
+## Inhalt
+
+| Datei / Ordner | Was ist das? |
+|---|---|
+| [`modell/`](modell/) | **Ingolstadt 3D**: virtuelles 3D-Modell der Ingolstädter Altstadt, das Hauptprojekt |
+| [`index.html`](index.html) | Kleine Wetterseite für Ingolstadt mit dem aktuellen Wetter und einer 7-Tage-Vorhersage |
+| [`SPEC.md`](SPEC.md) | Projektbeschreibung für Ingolstadt 3D: Zweck, Nutzer, Funktionen und Abnahmekriterien |
+| [`CLAUDE.md`](CLAUDE.md) | Regeln für den KI-Agenten in diesem Projekt |
+
+## Ingolstadt 3D
+
+Eine Web-App für Touristen und Besucher. Sie zeigt die Altstadt mit der Donau als frei drehbares 3D-Modell, vereinfacht, aber gut erkennbar.
+
+**Funktionen**
+
+- **3D-Altstadt:** rund 1.500 Häuser, Straßen, Rathausplatz, Stadtmauer, die Donau mit Brücke und Bäume
+- **Bedienung:**
+  - mit der Maus: ziehen, um zu drehen, Mausrad zum Zoomen, rechte Maustaste zum Verschieben
+  - am Handy: wischen, um zu drehen, zwei Finger zum Zoomen und Verschieben
+  - ⟲ setzt die Ansicht zurück
+- **Highlight 1: Wahrzeichen anklicken.**
+  - Sieben Wahrzeichen sind farbig hervorgehoben: Altes Rathaus, Pfeifturm, Liebfrauenmünster, Kreuztor, Asamkirche Maria de Victoria, Herzogskasten und Neues Schloss.
+  - Ein Klick öffnet ein Infofeld, und die Kamera fliegt hin.
+- **Highlight 2: Live-Wetter im Modell.** Das echte Wetter in Ingolstadt bestimmt Himmel, Licht, Nebel, Regen, Schnee (mit weißen Dächern) und Blitze.
+- **Wetter ausprobieren:** Ein Menü zeigt jede Wetterart auch ohne das echte Wetter, gut für Vorführungen. „Live-Wetter“ schaltet zurück.
+- **Liste der Wahrzeichen** (☰) und **schwebende Namen** über den Gebäuden (🏷️, ein- und ausblendbar)
+- **Fließende Donau** mit leichten Wellen
+- **Deutsch und Englisch** per Umschalter
+
+**Starten**
+
+1. Doppelklick auf `modell/index.html`. Ein Server oder eine Installation ist nicht nötig.
+2. Für das Live-Wetter braucht der Rechner Internet. Ohne Internet läuft das Modell trotzdem.
+3. Testwetter über die Adresse: Hänge zum Beispiel `modell/index.html?wetter=regen` an. Weitere Werte sind `klar`, `bewoelkt`, `schnee`, `nebel` und `gewitter`.
+
+**Technik**
+
+- nur HTML, CSS und JavaScript, **ohne externe Bibliotheken**
+- 3D mit WebGL, alle Mathematik für Kamera, Licht und Anklicken selbst geschrieben
+- Wetterdaten von [Open-Meteo](https://open-meteo.com/): kostenlos, ohne Anmeldung und ohne Schlüssel
+
+| Datei | Aufgabe |
+|---|---|
+| `modell/index.html` | Seitenaufbau |
+| `modell/style.css` | Aussehen der Bedienelemente |
+| `modell/data.js` | Inhalte: Altstadt, Wahrzeichen, Texte DE/EN, Wettercodes |
+| `modell/app.js` | 3D-Darstellung, Bedienung, Wetter, Sprache |
+
+**Grenzen**
+
+- Das Modell ist eine Vereinfachung und kein maßstabsgetreuer Stadtplan.
+- Die Lage der Gebäude stimmt nur ungefähr.
+- Die normalen Häuser sind Platzhalter.
+- Der Browser muss WebGL können. Das schaffen alle aktuellen Versionen von Chrome, Edge, Firefox und Safari.
