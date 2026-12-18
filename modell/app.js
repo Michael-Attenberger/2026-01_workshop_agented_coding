@@ -90,13 +90,17 @@
   // 2. Geometrie: alles landet in einer Liste von Dreiecken
   //    pro Ecke: Position (3), Normale (3), Farbe (3), Wahrzeichen-Nummer (1)
   // =========================================================
-  const verts = [];
+  // Zwei Listen: flacher Boden (wird ohne Tiefentest in fester Reihenfolge gezeichnet)
+  // und alles, was hochsteht (Häuser, Bäume, Brücke … mit Tiefentest).
+  let verts = [];
+  const groundVerts = [];
+  let sink = verts; // in diese Liste schreiben die Bau-Funktionen gerade
   const pickBoxes = []; // Quader zum Anklicken: { min, max, id } (id 0 = normales Haus)
 
   const ID_WATER = -1;
 
   function pushVert(p, n, c, id) {
-    verts.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], id);
+    sink.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], id);
   }
 
   // Vieleck mit nach außen zeigender Normale (bezogen auf den Mittelpunkt des Körpers)
@@ -237,7 +241,8 @@
     grass: hexToRgb("#9fb97c"),
     paved: hexToRgb("#ddd6c8"),
     street: hexToRgb("#c2baab"),
-    water: hexToRgb("#4f8fc4"),
+    water: hexToRgb("#3f7fb8"),
+    bank: hexToRgb("#b9b08f"),
     bridge: hexToRgb("#a9a39a"),
     wall: hexToRgb("#b5ab9d"),
     house: hexToRgb("#ece7dd"),
@@ -247,25 +252,68 @@
   };
   const R = D.river, B = D.bridge;
 
+  // ---------- Donau: geglättete Mittellinie ----------
+  // Catmull-Rom-Kurve durch die Punkte aus data.js, etwa alle 20 m ein Punkt
+  const riverLine = [];
+  for (let i = 0; i < R.path.length - 1; i++) {
+    const p0 = R.path[Math.max(i - 1, 0)], p1 = R.path[i], p2 = R.path[i + 1], p3 = R.path[Math.min(i + 2, R.path.length - 1)];
+    const steps = Math.max(2, Math.round(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 20));
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps, t2 = t * t, t3 = t2 * t;
+      const cr = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      riverLine.push([cr(p0[0], p1[0], p2[0], p3[0]), cr(p0[1], p1[1], p2[1], p3[1])]);
+    }
+  }
+  riverLine.push(R.path[R.path.length - 1]);
+
+  // Mitte der Donau (z) an der Stelle x
+  function riverZ(x) {
+    for (let i = 1; i < riverLine.length; i++) {
+      const a = riverLine[i - 1], b = riverLine[i];
+      if (x <= b[0]) return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0] || 1);
+    }
+    return riverLine[riverLine.length - 1][1];
+  }
+
+  // Streifen entlang der Mittellinie (für Ufer und Wasser)
+  function addRiverStrip(width, color, id) {
+    const side = riverLine.map((p, i) => {
+      const a = riverLine[Math.max(i - 1, 0)], b = riverLine[Math.min(i + 1, riverLine.length - 1)];
+      const t = normalize([b[0] - a[0], 0, b[1] - a[1]]);
+      return [[p[0] - t[2] * width / 2, p[1] + t[0] * width / 2], [p[0] + t[2] * width / 2, p[1] - t[0] * width / 2]];
+    });
+    for (let i = 1; i < side.length; i++) {
+      const [l0, r0] = side[i - 1], [l1, r1] = side[i];
+      const pts = [[l0[0], 0, l0[1]], [l1[0], 0, l1[1]], [r1[0], 0, r1[1]], [r0[0], 0, r0[1]]];
+      addPoly(pts, [riverLine[i][0], -1, riverLine[i][1]], color, id);
+    }
+  }
+
+  // ---------- Boden: alles bei y = 0, Reihenfolge = was oben liegt ----------
+  sink = groundVerts;
   addFlat(-7000, -7000, 7000, 7000, 0, COLORS.grass);
+  addRiverStrip(R.width + 32, COLORS.bank, 0);
 
   const outline = townOutline(96);
   for (let i = 0; i < outline.length; i++) {
     const a = outline[i], b = outline[(i + 1) % outline.length];
-    addPoly([[T.cx, 0.5, T.cz], [a[0], 0.5, a[1]], [b[0], 0.5, b[1]]], [T.cx, -1, T.cz], COLORS.paved, 0);
+    addPoly([[T.cx, 0, T.cz], [a[0], 0, a[1]], [b[0], 0, b[1]]], [T.cx, -1, T.cz], COLORS.paved, 0);
   }
 
   D.streets.forEach((s) => {
     const h = s.width / 2;
-    if (s.axis === "x") { const e = streetExtent(s.at); addFlat(T.cx - e, s.at - h, T.cx + e, s.at + h, 1, COLORS.street); }
-    else { const e = streetExtentZ(s.at); addFlat(s.at - h, T.cz - e, s.at + h, T.cz + e, 1, COLORS.street); }
+    if (s.axis === "x") { const e = streetExtent(s.at); addFlat(T.cx - e, s.at - h, T.cx + e, s.at + h, 0, COLORS.street); }
+    else { const e = streetExtentZ(s.at); addFlat(s.at - h, T.cz - e, s.at + h, T.cz + e, 0, COLORS.street); }
   });
-  D.squares.forEach((q) => addFlat(q.x0, q.z0, q.x1, q.z1, 1, COLORS.street));
+  D.squares.forEach((q) => addFlat(q.x0, q.z0, q.x1, q.z1, 0, COLORS.street));
 
   // Straße zur Brücke und weiter nach Süden
-  addFlat(B.x - 7, T.cz + T.rz - 5, B.x + 7, 1100, 1, COLORS.street);
-  addFlat(-7000, R.z0, 7000, R.z1, 1.5, COLORS.water, ID_WATER);
-  addPrism(rectCorners(B.x, (R.z0 + R.z1) / 2, B.width, R.z1 - R.z0 + 24), 1.6, 4, COLORS.bridge, 0);
+  addFlat(B.x - 7, T.cz + T.rz - 5, B.x + 7, 1100, 0, COLORS.street);
+  addRiverStrip(R.width, COLORS.water, ID_WATER);
+  sink = verts;
+
+  // Brücke über die Donau (steht hoch → normale Liste mit Tiefentest)
+  addPrism(rectCorners(B.x, riverZ(B.x), B.width, R.width + 44), 2, 4.5, COLORS.bridge, 0);
 
   // ---------- Normale Häuser ----------
   const rnd = seededRandom(1385);
@@ -317,11 +365,12 @@
   for (let i = 0; i < 1400; i++) {
     const x = -1050 + rnd() * 2100, z = -700 + rnd() * 1070;
     const m = townMetric(x, z);
-    if (m < 1.25 || m > 3.2 || z > R.z0 - 12 || Math.abs(x - B.x) < 14) continue;
+    if (m < 1.25 || m > 3.2 || z > riverZ(x) - R.width / 2 - 25 || Math.abs(x - B.x) < 14) continue;
     addTree(x, z);
   }
+  // Klenzepark südlich der Donau
   for (let i = 0; i < 260; i++) {
-    const x = -400 + rnd() * 1150, z = R.z1 + 25 + rnd() * 330;
+    const x = -400 + rnd() * 1150, z = riverZ(x) + R.width / 2 + 30 + rnd() * 330;
     if (Math.abs(x - B.x) < 14) continue;
     addTree(x, z);
   }
@@ -344,11 +393,10 @@
 
   const MAIN_VS = `
     attribute vec3 aPos; attribute vec3 aNormal; attribute vec3 aColor; attribute float aId;
-    uniform mat4 uViewProj; uniform vec3 uEye;
-    varying vec3 vN; varying vec3 vC; varying float vD; varying float vId; varying vec3 vP;
+    uniform mat4 uViewProj;
+    varying vec3 vN; varying vec3 vC; varying float vId; varying vec3 vP;
     void main() {
       vN = aNormal; vC = aColor; vId = aId; vP = aPos;
-      vD = distance(aPos, uEye);
       gl_Position = uViewProj * vec4(aPos, 1.0);
     }`;
 
@@ -358,7 +406,8 @@
     #else
     precision mediump float;
     #endif
-    varying vec3 vN; varying vec3 vC; varying float vD; varying float vId; varying vec3 vP;
+    varying vec3 vN; varying vec3 vC; varying float vId; varying vec3 vP;
+    uniform vec3 uEye;
     uniform vec3 uLightDir; uniform vec3 uLight; uniform vec3 uAmbient; uniform vec3 uFogColor;
     uniform float uFogDensity; uniform float uFogStart; uniform float uHorizon0; uniform float uHorizon1;
     uniform float uFlash; uniform float uHover; uniform float uSelected; uniform float uSnow; uniform float uTime;
@@ -369,19 +418,28 @@
       float diff = max(dot(n, uLightDir), 0.0);
       vec3 col = base * (uAmbient + uLight * diff);
       if (vId < -0.5) {
-        // Donau: Wellen wandern langsam nach Osten (Fließrichtung), dazu helle Glitzerstreifen
-        float w1 = sin(vP.x * 0.045 - uTime * 1.2 + sin(vP.z * 0.08) * 1.5);
-        float w2 = sin(vP.x * 0.11 + vP.z * 0.17 - uTime * 2.1);
-        col *= 0.93 + 0.05 * w1 + 0.03 * w2;
+        // Donau: alles wandert nach Osten (+x), bewusst schneller als echt, damit man es sieht
+        float w1 = sin(vP.x * 0.035 - uTime * 0.7 + sin(vP.z * 0.05) * 1.2);  // große Wellen, ca. 20 m/s
+        float w2 = sin(vP.x * 0.09 + vP.z * 0.13 - uTime * 1.6);              // kleine Kräuselung
+        col *= 0.9 + 0.09 * w1 + 0.04 * w2;
+        // helle Strömungsstreifen: schmale Bahnen quer zum Fluss, die in Fließrichtung ziehen
+        float lane = sin(vP.z * 0.21 + sin(vP.x * 0.004) * 3.0);
+        float along = sin(vP.x * 0.012 - uTime * 0.25 + vP.z * 0.02);
+        float streak = smoothstep(0.82, 1.0, lane) * smoothstep(0.1, 0.9, along);
+        col = mix(col, vec3(0.86, 0.93, 1.0), streak * 0.45);
+        // Glitzer, stärker bei Sonne
         float glint = pow(max(0.0, sin(vP.x * 0.02 + vP.z * 0.25 - uTime * 1.6) * w2), 6.0);
-        col += vec3(0.35) * glint * (uLight.r + 0.2);
+        col += vec3(0.45) * glint * (uLight.r + 0.15);
       }
       if (vId > 0.5) {
         if (abs(vId - uSelected) < 0.5) col = mix(col, vec3(1.0), 0.15 + 0.12 * sin(uTime * 4.0));
         else if (abs(vId - uHover) < 0.5) col = mix(col, vec3(1.0), 0.3);
       }
-      float d = max(vD - uFogStart, 0.0) * uFogDensity;
-      float fog = max(1.0 - exp(-d * d), smoothstep(uHorizon0, uHorizon1, vD));
+      // Abstand pro Bildpunkt (nicht pro Ecke): große Flächen wie Gras und Donau
+      // würden sonst überall als „weit weg“ gelten und im Dunst verschwinden
+      float dist = distance(vP, uEye);
+      float d = max(dist - uFogStart, 0.0) * uFogDensity;
+      float fog = max(1.0 - exp(-d * d), smoothstep(uHorizon0, uHorizon1, dist));
       col = mix(col, uFogColor, fog);
       col += vec3(uFlash);
       gl_FragColor = vec4(col, 1.0);
@@ -436,11 +494,16 @@
     return;
   }
 
-  const sceneBuffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, sceneBuffer);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
-  const sceneCount = verts.length / 10;
-  verts.length = 0;
+  function uploadBuffer(list) {
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list), gl.STATIC_DRAW);
+    return { buffer, count: list.length / 10 };
+  }
+  const groundMesh = uploadBuffer(groundVerts);
+  const sceneMesh = uploadBuffer(verts);
+  groundVerts.length = 0;
+  verts = sink = null; // Speicher freigeben
 
   gl.enable(gl.DEPTH_TEST);
 
@@ -1002,11 +1065,23 @@
   }
   window.addEventListener("resize", resize);
 
+  // Ein Puffer mit Position, Normale, Farbe, Wahrzeichen-Nummer (10 Zahlen = 40 Byte pro Ecke)
+  function drawMesh(mesh) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+    [[3, 0], [3, 12], [3, 24], [1, 36]].forEach(([size, offset], i) => {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, size, gl.FLOAT, false, 40, offset);
+    });
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+  }
+
   const LIGHT_DIR = normalize([-0.4, 0.8, 0.45]);
   let lastTime = performance.now();
 
   function frame(now) {
-    const dt = Math.min((now - lastTime) / 1000, 0.1);
+    // Zeit seit dem letzten Bild; nie negativ (der Zeitstempel von requestAnimationFrame
+    // kann vor dem Startzeitpunkt liegen) und nie zu groß (z. B. nach Tab-Wechsel)
+    const dt = clamp((now - lastTime) / 1000, 0, 0.1);
     lastTime = now;
     const time = now / 1000;
 
@@ -1026,13 +1101,6 @@
     const u = mainProg.u;
     gl.useProgram(mainProg.p);
     gl.disable(gl.BLEND);
-    gl.depthMask(true);
-    gl.bindBuffer(gl.ARRAY_BUFFER, sceneBuffer);
-    [3, 3, 3, 1].forEach((size, i, all) => {
-      const offset = all.slice(0, i).reduce((s, v) => s + v, 0) * 4;
-      gl.enableVertexAttribArray(i);
-      gl.vertexAttribPointer(i, size, gl.FLOAT, false, 40, offset);
-    });
     gl.uniformMatrix4fv(u.uViewProj, false, new Float32Array(viewProj));
     gl.uniform3fv(u.uEye, eye);
     gl.uniform3fv(u.uLightDir, LIGHT_DIR);
@@ -1048,7 +1116,16 @@
     gl.uniform1f(u.uSelected, selectedId);
     gl.uniform1f(u.uSnow, env.snow);
     gl.uniform1f(u.uTime, time);
-    gl.drawArrays(gl.TRIANGLES, 0, sceneCount);
+
+    // Boden ohne Tiefentest: was später kommt, liegt sichtbar oben (Gras → Ufer → Pflaster → Straßen → Donau).
+    // Geht, weil die Kamera nie unter den Boden kommt – der Boden verdeckt also nie etwas.
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    drawMesh(groundMesh);
+    // Alles, was hochsteht, mit Tiefentest
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    drawMesh(sceneMesh);
 
     // Regen / Schnee
     const p = updateParticles(dt, time);

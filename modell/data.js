@@ -24,8 +24,11 @@ window.APP_DATA = {
     { x0: -30, z0: 8, x1: 24, z1: 80 }, // Rathausplatz
   ],
 
-  // Donau als Band von West nach Ost
-  river: { z0: 390, z1: 470 },
+  // Donau: Mittellinie von West nach Ost (fließt nach Osten) und Breite in Metern
+  river: {
+    width: 110,
+    path: [[-3500, 560], [-1600, 480], [-700, 440], [0, 432], [700, 430], [1600, 480], [3500, 580]],
+  },
   bridge: { x: -5, width: 18 },
 
   // Wahrzeichen. Bauteile:
