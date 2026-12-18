@@ -44,18 +44,24 @@ Eine Web-App für Touristen und Besucher. Sie zeigt die Altstadt mit der Donau a
 
 - nur HTML, CSS und JavaScript, **ohne externe Bibliotheken**
 - 3D mit WebGL, alle Mathematik für Kamera, Licht und Anklicken selbst geschrieben
+- Sonnenstand mit einer vereinfachten Sonnenformel, berechnet aus dem Breitengrad von Ingolstadt, dem heutigen Datum und der Uhrzeit
 - Wetterdaten von [Open-Meteo](https://open-meteo.com/): kostenlos, ohne Anmeldung und ohne Schlüssel
 
 | Datei | Aufgabe |
 |---|---|
 | `modell/index.html` | Seitenaufbau |
 | `modell/style.css` | Aussehen der Bedienelemente |
-| `modell/data.js` | Inhalte: Altstadt, Wahrzeichen, Texte DE/EN, Wettercodes |
-| `modell/app.js` | 3D-Darstellung, Bedienung, Wetter, Sprache |
+| `modell/data.js` | Inhalte: Altstadt, Donau, Schiffe, Wahrzeichen, Texte DE/EN, Wettercodes |
+| `modell/app.js` | 3D-Darstellung, Bedienung, Wetter, Tag und Nacht, Schiffe, Sprache |
 
 **Grenzen**
 
 - Das Modell ist eine Vereinfachung und kein maßstabsgetreuer Stadtplan.
 - Die Lage der Gebäude stimmt nur ungefähr.
 - Die normalen Häuser sind Platzhalter.
+- Tag und Nacht:
+  - Der Sonnenstand ist eine gute Näherung, aber nicht minutengenau.
+  - Damit das Modell im Winter nicht zu matt wirkt, fällt das Licht immer aus mindestens etwa 30° Höhe ein.
+  - Es gibt keine Schatten.
+  - Die Uhrzeit kommt vom Rechner. Sie stimmt also nur, wenn dort die deutsche Zeitzone eingestellt ist.
 - Der Browser muss WebGL können. Das schaffen alle aktuellen Versionen von Chrome, Edge, Firefox und Safari.
