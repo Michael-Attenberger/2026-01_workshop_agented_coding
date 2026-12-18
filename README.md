@@ -29,7 +29,7 @@ Eine Web-App für Touristen und Besucher. Sie zeigt die Altstadt mit der Donau a
 - **Highlight 2: Live-Wetter im Modell.** Das echte Wetter in Ingolstadt bestimmt Himmel, Licht, Nebel, Regen, Schnee (mit weißen Dächern) und Blitze.
 - **Wetter ausprobieren:** Ein Menü zeigt jede Wetterart auch ohne das echte Wetter, gut für Vorführungen. „Live-Wetter“ schaltet zurück.
 - **Liste der Wahrzeichen** (☰) und **schwebende Namen** über den Gebäuden (🏷️, ein- und ausblendbar)
-- **Fließende Donau** mit leichten Wellen
+- **Fließende Donau** mit Wellen und Strömungsstreifen, dazu **fahrende Schiffe**: Ausflugsschiffe und Lastkähne in beiden Richtungen, unter der Brücke hindurch
 - **Deutsch und Englisch** per Umschalter
 
 **Starten**

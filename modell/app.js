@@ -128,14 +128,15 @@
     return { min: [Math.min(...xs), y0, Math.min(...zs)], max: [Math.max(...xs), y1, Math.max(...zs)] };
   }
 
-  // Quader (ohne Boden) aus 4 Grundriss-Ecken
+  // Säule (ohne Boden) aus einem konvexen Grundriss, z. B. 4 Ecken = Quader, 5 Ecken = Schiffsrumpf mit Bug
   function addPrism(corners, y0, y1, color, id) {
-    const cx = (corners[0][0] + corners[2][0]) / 2, cz = (corners[0][1] + corners[2][1]) / 2;
+    const n = corners.length;
+    const cx = corners.reduce((s, c) => s + c[0], 0) / n, cz = corners.reduce((s, c) => s + c[1], 0) / n;
     const center = [cx, (y0 + y1) / 2, cz];
     addPoly(corners.map((c) => [c[0], y1, c[1]]), [cx, y0 - 1, cz], color, id);
     const sideColor = shade(color, 0.97);
-    for (let i = 0; i < 4; i++) {
-      const a = corners[i], b = corners[(i + 1) % 4];
+    for (let i = 0; i < n; i++) {
+      const a = corners[i], b = corners[(i + 1) % n];
       addPoly([[a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]]], center, sideColor, id);
     }
   }
@@ -312,8 +313,84 @@
   addRiverStrip(R.width, COLORS.water, ID_WATER);
   sink = verts;
 
-  // Brücke über die Donau (steht hoch → normale Liste mit Tiefentest)
-  addPrism(rectCorners(B.x, riverZ(B.x), B.width, R.width + 44), 2, 4.5, COLORS.bridge, 0);
+  // ---------- Brücke: hoch genug, dass Schiffe darunter durchfahren ----------
+  const BRIDGE_TOP = 11, BRIDGE_RAMP = 70;
+  // Rampe von Höhe 0 (bei zLow) auf Höhe h (bei zHigh)
+  function addRamp(x, zLow, zHigh, w, h, color) {
+    const x0 = x - w / 2, x1 = x + w / 2, center = [x, h / 3, (zLow + 2 * zHigh) / 3];
+    addPoly([[x0, 0, zLow], [x1, 0, zLow], [x1, h, zHigh], [x0, h, zHigh]], center, color, 0);
+    addPoly([[x0, 0, zLow], [x0, 0, zHigh], [x0, h, zHigh]], center, color, 0);
+    addPoly([[x1, 0, zLow], [x1, 0, zHigh], [x1, h, zHigh]], center, color, 0);
+  }
+  {
+    const zc = riverZ(B.x), half = (R.width + 44) / 2;
+    addPrism(rectCorners(B.x, zc, B.width, half * 2), BRIDGE_TOP - 2, BRIDGE_TOP, COLORS.bridge, 0);
+    addRamp(B.x, zc - half - BRIDGE_RAMP, zc - half, B.width, BRIDGE_TOP, COLORS.bridge);
+    addRamp(B.x, zc + half + BRIDGE_RAMP, zc + half, B.width, BRIDGE_TOP, COLORS.bridge);
+    [-28, 28].forEach((dz) => addPrism(rectCorners(B.x, zc + dz, 5, 8), 0, BRIDGE_TOP - 2, shade(COLORS.bridge, 0.85), 0));
+  }
+
+  // ---------- Schiffe: eigene kleine Modelle, die später entlang der Donau bewegt werden ----------
+  // Lokale Lage: Bug zeigt nach +x, Breite in z, Wasserlinie bei y = 0
+  function buildShip(kind) {
+    const list = [];
+    sink = list;
+    const hull = (len, w, h, color) => {
+      const b = len / 2;
+      addPrism([[-b, -w / 2], [b - w * 0.7, -w / 2], [b, 0], [b - w * 0.7, w / 2], [-b, w / 2]], 0, h, color, 0);
+    };
+    // Bugwelle / Kielwasser: heller Keil hinter dem Heck, knapp über dem Wasser
+    const wake = (len, w) => {
+      const s = -len / 2;
+      addPoly([[s, 0.15, -w / 2], [s - len * 1.1, 0.15, -w * 1.3], [s - len * 1.1, 0.15, w * 1.3], [s, 0.15, w / 2]],
+        [s - len, -1, 0], hexToRgb("#8fbde0"), 0);
+      addPoly([[s, 0.2, -w / 4], [s - len * 0.6, 0.2, -w * 0.5], [s - len * 0.6, 0.2, w * 0.5], [s, 0.2, w / 4]],
+        [s - len, -1, 0], hexToRgb("#c6def0"), 0);
+      addPoly([[len / 2, 0.15, 0], [len / 2 - 6, 0.15, -w * 0.8], [len / 2 - 6, 0.15, w * 0.8]], [len / 2 - 3, -1, 0], hexToRgb("#c6def0"), 0);
+    };
+    if (kind === "ausflug") {
+      wake(42, 9);
+      hull(42, 9, 2.4, hexToRgb("#f4f6f8"));
+      addPrism(rectCorners(-3, 0, 26, 7.2), 2.4, 5.2, hexToRgb("#cfe0ef"), 0);  // Salon mit Fenstern
+      addPrism(rectCorners(-3, 0, 27, 7.8), 5.2, 5.7, hexToRgb("#2f6fd6"), 0);  // blaues Band
+      addPrism(rectCorners(11, 0, 5, 5.5), 5.7, 8, hexToRgb("#f4f6f8"), 0);    // Steuerhaus
+      addPrism(rectCorners(-8, 0, 16, 7.4), 7.2, 7.6, hexToRgb("#e05a47"), 0);  // Sonnendach
+    } else {
+      wake(70, 10);
+      hull(70, 10, 2.2, hexToRgb("#3b3f46"));
+      ["#c0392b", "#2e86c1", "#e6a23c", "#27ae60"].forEach((c, i) =>
+        addPrism(rectCorners(15 - i * 11, 0, 10, 8), 2.2, 5, hexToRgb(c), 0));  // Container
+      addPrism(rectCorners(-30, 0, 6, 8.4), 2.2, 6.5, hexToRgb("#f1f1f1"), 0);  // Steuerhaus
+      addPrism(rectCorners(-30, 0, 6.6, 9), 6.5, 7, hexToRgb("#3b3f46"), 0);
+    }
+    sink = verts;
+    return list;
+  }
+  const shipModels = { ausflug: buildShip("ausflug"), kahn: buildShip("kahn") };
+
+  // Länge der Donau entlang der Mittellinie (für gleichmäßige Fahrt)
+  const riverDist = [0];
+  for (let i = 1; i < riverLine.length; i++) {
+    riverDist.push(riverDist[i - 1] + Math.hypot(riverLine[i][0] - riverLine[i - 1][0], riverLine[i][1] - riverLine[i - 1][1]));
+  }
+  const riverLength = riverDist[riverDist.length - 1];
+
+  // Position und Fahrtrichtung an der Stelle s (Meter ab dem westlichen Ende)
+  function riverAt(s) {
+    let i = 1;
+    while (i < riverDist.length - 1 && riverDist[i] < s) i++;
+    const a = riverLine[i - 1], b = riverLine[i];
+    const t = (s - riverDist[i - 1]) / (riverDist[i] - riverDist[i - 1] || 1);
+    const dir = normalize([b[0] - a[0], 0, b[1] - a[1]]);
+    return { x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t, dx: dir[0], dz: dir[2] };
+  }
+
+  // Schiffe: Geschwindigkeit in m/s (bewusst schneller als echt), + = flussabwärts nach Osten.
+  // Rechtsverkehr: flussabwärts auf der Südseite, flussaufwärts auf der Nordseite.
+  const ships = D.ships.map((s) => ({
+    model: s.kind, speed: s.speed, pos: riverLength * s.start,
+    lane: (s.speed > 0 ? 1 : -1) * R.width * 0.22, phase: Math.random() * 6,
+  }));
 
   // ---------- Normale Häuser ----------
   const rnd = seededRandom(1385);
@@ -393,11 +470,12 @@
 
   const MAIN_VS = `
     attribute vec3 aPos; attribute vec3 aNormal; attribute vec3 aColor; attribute float aId;
-    uniform mat4 uViewProj;
+    uniform mat4 uViewProj; uniform mat4 uModel; // uModel: Lage eines Schiffs, sonst Einheitsmatrix
     varying vec3 vN; varying vec3 vC; varying float vId; varying vec3 vP;
     void main() {
-      vN = aNormal; vC = aColor; vId = aId; vP = aPos;
-      gl_Position = uViewProj * vec4(aPos, 1.0);
+      vec4 world = uModel * vec4(aPos, 1.0);
+      vN = (uModel * vec4(aNormal, 0.0)).xyz; vC = aColor; vId = aId; vP = world.xyz;
+      gl_Position = uViewProj * world;
     }`;
 
   const MAIN_FS = `
@@ -502,6 +580,7 @@
   }
   const groundMesh = uploadBuffer(groundVerts);
   const sceneMesh = uploadBuffer(verts);
+  const shipMeshes = { ausflug: uploadBuffer(shipModels.ausflug), kahn: uploadBuffer(shipModels.kahn) };
   groundVerts.length = 0;
   verts = sink = null; // Speicher freigeben
 
@@ -1075,6 +1154,24 @@
     gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
   }
 
+  const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+  // Schiffe weiterbewegen; am Ende der Donau tauchen sie am anderen Ende wieder auf
+  function updateShips(dt, time) {
+    return ships.map((s) => {
+      s.pos = (((s.pos + s.speed * dt) % riverLength) + riverLength) % riverLength;
+      const r = riverAt(s.pos);
+      // Querversatz auf die eigene Fahrspur (rechts in Fließrichtung = Süden)
+      const x = r.x - r.dz * s.lane, z = r.z + r.dx * s.lane;
+      // Bug zeigt in Fahrtrichtung
+      const fx = s.speed >= 0 ? r.dx : -r.dx, fz = s.speed >= 0 ? r.dz : -r.dz;
+      const bob = 0.12 + 0.12 * Math.sin(time * 1.3 + s.phase); // leichtes Schaukeln
+      // Drehung um die Hochachse: lokale +x-Achse → Fahrtrichtung (fx, fz)
+      s.matrix = new Float32Array([fx, 0, fz, 0, 0, 1, 0, 0, -fz, 0, fx, 0, x, bob, z, 1]);
+      return s;
+    });
+  }
+
   const LIGHT_DIR = normalize([-0.4, 0.8, 0.45]);
   let lastTime = performance.now();
 
@@ -1119,6 +1216,7 @@
 
     // Boden ohne Tiefentest: was später kommt, liegt sichtbar oben (Gras → Ufer → Pflaster → Straßen → Donau).
     // Geht, weil die Kamera nie unter den Boden kommt – der Boden verdeckt also nie etwas.
+    gl.uniformMatrix4fv(u.uModel, false, IDENTITY);
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
     drawMesh(groundMesh);
@@ -1126,6 +1224,11 @@
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     drawMesh(sceneMesh);
+    // Schiffe: jedes mit eigener Lage
+    updateShips(dt, time).forEach((s) => {
+      gl.uniformMatrix4fv(u.uModel, false, s.matrix);
+      drawMesh(shipMeshes[s.model]);
+    });
 
     // Regen / Schnee
     const p = updateParticles(dt, time);

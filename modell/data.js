@@ -31,6 +31,16 @@ window.APP_DATA = {
   },
   bridge: { x: -5, width: 18 },
 
+  // Schiffe auf der Donau. kind: "ausflug" (Ausflugsschiff) oder "kahn" (Lastkahn mit Containern).
+  // speed in m/s: + = flussabwärts nach Osten, − = flussaufwärts nach Westen (bewusst schneller als echt).
+  // start: Startposition als Anteil der Flusslänge (0 = Westende, 1 = Ostende).
+  ships: [
+    { kind: "ausflug", speed: 14, start: 0.47 },
+    { kind: "kahn", speed: -9, start: 0.56 },
+    { kind: "kahn", speed: 11, start: 0.3 },
+    { kind: "ausflug", speed: -12, start: 0.75 },
+  ],
+
   // Wahrzeichen. Bauteile:
   //   box:     Quader       (x, z = Mitte; w = Breite in x, d = Tiefe in z; h = Höhe; y = Unterkante; rot = Drehung in Grad)
   //   gable:   Satteldach   (wie box, Firstrichtung entlang der längeren Seite)
