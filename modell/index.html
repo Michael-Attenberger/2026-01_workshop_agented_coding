@@ -8,6 +8,7 @@
 </head>
 <body>
   <canvas id="scene" aria-label="3D-Modell der Ingolstädter Altstadt"></canvas>
+  <div id="labels"></div>
   <div id="flash" aria-hidden="true"></div>
 
   <header class="bar">
@@ -17,16 +18,32 @@
         <button type="button" data-lang="de">DE</button>
         <button type="button" data-lang="en">EN</button>
       </div>
+      <button type="button" id="list-btn" class="text-btn" aria-expanded="false" aria-controls="list-panel">
+        <span aria-hidden="true">☰</span> <span class="btn-text" data-i18n="landmarks">Wahrzeichen</span>
+      </button>
+      <button type="button" id="labels-btn" class="text-btn" aria-pressed="true" data-i18n-title="labelsToggle" title="Namen über den Wahrzeichen ein- oder ausblenden">
+        <span aria-hidden="true">🏷️</span> <span class="btn-text" data-i18n="labels">Namen</span>
+      </button>
       <button type="button" id="reset" class="icon-btn" data-i18n-label="reset" data-i18n-title="reset" aria-label="Ansicht zurücksetzen" title="Ansicht zurücksetzen">⟲</button>
     </div>
   </header>
 
-  <section id="weather" class="panel" aria-live="polite">
-    <span class="w-icon" id="w-icon" aria-hidden="true">⏳</span>
-    <div>
-      <div class="w-main" id="w-main">Wetter wird geladen …</div>
-      <div class="w-sub" id="w-sub"></div>
+  <nav id="list-panel" class="panel" hidden data-i18n-label="landmarks" aria-label="Wahrzeichen">
+    <ul id="lm-list"></ul>
+  </nav>
+
+  <section id="weather" class="panel">
+    <div class="w-row" aria-live="polite">
+      <span class="w-icon" id="w-icon" aria-hidden="true">⏳</span>
+      <div>
+        <div class="w-main" id="w-main">Wetter wird geladen …</div>
+        <div class="w-sub" id="w-sub"></div>
+      </div>
     </div>
+    <button type="button" id="w-toggle" class="w-toggle" aria-expanded="false" aria-controls="w-menu">
+      <span data-i18n="tryWeather">Wetter ausprobieren</span> <span aria-hidden="true">▾</span>
+    </button>
+    <div id="w-menu" hidden></div>
   </section>
 
   <aside id="info" class="panel" hidden aria-live="polite">

@@ -229,7 +229,7 @@ window.APP_DATA = {
     99: { kind: "gewitter", amount: 1,   icon: "⛈️", de: "Schweres Gewitter mit Hagel", en: "Severe thunderstorm with hail" },
   },
 
-  // Testwetter über die Adresse, z. B. index.html?wetter=regen
+  // Wetter zum Ausprobieren (Menü im Wetter-Kästchen oder Adresse, z. B. index.html?wetter=regen)
   testWeather: {
     klar: 0, bewoelkt: 3, regen: 63, schnee: 73, nebel: 45, gewitter: 95,
   },
@@ -248,6 +248,12 @@ window.APP_DATA = {
       weatherUnavailable: "Wetter gerade nicht verfügbar",
       asOf: "Stand",
       testWeather: "Testwetter",
+      tryWeather: "Wetter ausprobieren",
+      live: "Live-Wetter",
+      kinds: { klar: "Klar", bewoelkt: "Bewölkt", regen: "Regen", schnee: "Schnee", nebel: "Nebel", gewitter: "Gewitter" },
+      landmarks: "Wahrzeichen",
+      labels: "Namen",
+      labelsToggle: "Namen über den Wahrzeichen ein- oder ausblenden",
       noWebgl: "Dein Browser kann leider kein 3D (WebGL) anzeigen. Bitte nutze einen aktuellen Browser wie Chrome, Edge oder Firefox.",
     },
     en: {
@@ -262,6 +268,12 @@ window.APP_DATA = {
       weatherUnavailable: "Weather currently unavailable",
       asOf: "As of",
       testWeather: "Test weather",
+      tryWeather: "Try other weather",
+      live: "Live weather",
+      kinds: { klar: "Clear", bewoelkt: "Cloudy", regen: "Rain", schnee: "Snow", nebel: "Fog", gewitter: "Thunderstorm" },
+      landmarks: "Landmarks",
+      labels: "Names",
+      labelsToggle: "Show or hide names above the landmarks",
       noWebgl: "Sorry, your browser cannot display 3D (WebGL). Please use a current browser such as Chrome, Edge or Firefox.",
     },
   },

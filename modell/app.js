@@ -345,9 +345,9 @@
   const MAIN_VS = `
     attribute vec3 aPos; attribute vec3 aNormal; attribute vec3 aColor; attribute float aId;
     uniform mat4 uViewProj; uniform vec3 uEye;
-    varying vec3 vN; varying vec3 vC; varying float vD; varying float vId;
+    varying vec3 vN; varying vec3 vC; varying float vD; varying float vId; varying vec3 vP;
     void main() {
-      vN = aNormal; vC = aColor; vId = aId;
+      vN = aNormal; vC = aColor; vId = aId; vP = aPos;
       vD = distance(aPos, uEye);
       gl_Position = uViewProj * vec4(aPos, 1.0);
     }`;
@@ -358,7 +358,7 @@
     #else
     precision mediump float;
     #endif
-    varying vec3 vN; varying vec3 vC; varying float vD; varying float vId;
+    varying vec3 vN; varying vec3 vC; varying float vD; varying float vId; varying vec3 vP;
     uniform vec3 uLightDir; uniform vec3 uLight; uniform vec3 uAmbient; uniform vec3 uFogColor;
     uniform float uFogDensity; uniform float uFogStart; uniform float uHorizon0; uniform float uHorizon1;
     uniform float uFlash; uniform float uHover; uniform float uSelected; uniform float uSnow; uniform float uTime;
@@ -368,6 +368,14 @@
       if (uSnow > 0.0 && n.y > 0.5 && vId > -0.5) base = mix(base, vec3(0.95, 0.96, 1.0), uSnow);
       float diff = max(dot(n, uLightDir), 0.0);
       vec3 col = base * (uAmbient + uLight * diff);
+      if (vId < -0.5) {
+        // Donau: Wellen wandern langsam nach Osten (Fließrichtung), dazu helle Glitzerstreifen
+        float w1 = sin(vP.x * 0.045 - uTime * 1.2 + sin(vP.z * 0.08) * 1.5);
+        float w2 = sin(vP.x * 0.11 + vP.z * 0.17 - uTime * 2.1);
+        col *= 0.93 + 0.05 * w1 + 0.03 * w2;
+        float glint = pow(max(0.0, sin(vP.x * 0.02 + vP.z * 0.25 - uTime * 1.6) * w2), 6.0);
+        col += vec3(0.35) * glint * (uLight.r + 0.2);
+      }
       if (vId > 0.5) {
         if (abs(vId - uSelected) < 0.5) col = mix(col, vec3(1.0), 0.15 + 0.12 * sin(uTime * 4.0));
         else if (abs(vId - uHover) < 0.5) col = mix(col, vec3(1.0), 0.3);
@@ -647,6 +655,7 @@
   }
 
   function selectLandmark(id) {
+    popovers.forEach((pop) => { if (pop.panel.id === "list-panel") setPopover(pop, false); });
     selectedId = id;
     renderInfo();
     const lm = landmarks[id - 1];
@@ -676,6 +685,89 @@
   }
   $("info-close").addEventListener("click", closeInfo);
 
+  // ---------- Aufklapp-Menüs (Liste der Wahrzeichen, Wetter ausprobieren) ----------
+  const popovers = [
+    { button: $("list-btn"), panel: $("list-panel") },
+    { button: $("w-toggle"), panel: $("w-menu") },
+  ];
+  function setPopover(pop, open) {
+    pop.panel.hidden = !open;
+    pop.button.setAttribute("aria-expanded", String(open));
+  }
+  popovers.forEach((pop) => {
+    pop.button.addEventListener("click", () => {
+      const open = pop.panel.hidden;
+      if (open && pop.panel.id === "list-panel") closeInfo();
+      setPopover(pop, open);
+    });
+  });
+  // Klick daneben oder Escape schließt die Menüs
+  document.addEventListener("pointerdown", (e) => {
+    popovers.forEach((pop) => {
+      if (!pop.panel.hidden && !pop.panel.contains(e.target) && !pop.button.contains(e.target)) setPopover(pop, false);
+    });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    popovers.forEach((pop) => setPopover(pop, false));
+    closeInfo();
+  });
+
+  // ---------- Liste der Wahrzeichen ----------
+  function renderList() {
+    const ul = $("lm-list");
+    ul.innerHTML = "";
+    landmarks.forEach((lm) => {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button";
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      dot.style.setProperty("--lm-color", lm.data.color);
+      const name = document.createElement("span");
+      name.textContent = lm.data.text[lang].name;
+      b.append(dot, name);
+      b.addEventListener("click", () => selectLandmark(lm.id));
+      li.append(b);
+      ul.append(li);
+    });
+  }
+
+  // ---------- Schwebende Namen über den Wahrzeichen ----------
+  const labelLayer = $("labels");
+  let labelsOn = true;
+  const labelEls = landmarks.map((lm) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "label";
+    b.style.setProperty("--lm-color", lm.data.color);
+    b.addEventListener("click", () => selectLandmark(lm.id));
+    labelLayer.append(b);
+    return b;
+  });
+  $("labels-btn").addEventListener("click", () => {
+    labelsOn = !labelsOn;
+    labelLayer.classList.toggle("off", !labelsOn);
+    $("labels-btn").setAttribute("aria-pressed", String(labelsOn));
+  });
+
+  // Schild über die Spitze des Wahrzeichens setzen (3D-Punkt → Bildschirm)
+  function updateLabels() {
+    if (!labelsOn || !viewProj) return;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    landmarks.forEach((lm, i) => {
+      const el = labelEls[i];
+      const c = transform(viewProj, [lm.center[0], lm.bounds.max[1] + 4, lm.center[2], 1]);
+      if (c[3] <= 0) { el.hidden = true; return; }
+      const x = ((c[0] / c[3] + 1) / 2) * w, y = ((1 - c[1] / c[3]) / 2) * h;
+      const outside = x < -150 || x > w + 150 || y < -40 || y > h + 60;
+      el.hidden = outside;
+      if (outside) return;
+      el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, calc(-100% - 6px))`;
+      el.style.zIndex = String(Math.round(100000 - c[3])); // nähere Schilder liegen oben
+    });
+  }
+
   // =========================================================
   // 7. Wetter: Live-Daten von Open-Meteo und Darstellung im Modell
   // =========================================================
@@ -694,7 +786,8 @@
   let lastSky = "";
 
   const precip = { kind: "none", amount: 0, windX: 0, windZ: 0, thunder: false };
-  let weather = null; // { code, temp, time, test } oder { error: true }
+  let liveWeather = null;  // { code, temp, wind, windDir, time } oder { error: true }
+  let weatherMode = "live"; // "live" oder eine Art aus D.testWeather (Wetter zum Ausprobieren)
 
   function applyWeatherScene(code, windKmh, windDirDeg) {
     const info = D.weatherCodes[code] || D.weatherCodes[3];
@@ -724,41 +817,70 @@
       const res = await fetch(weatherUrl(), { signal: ctrl.signal });
       if (!res.ok) throw new Error("HTTP " + res.status);
       const c = (await res.json()).current;
-      weather = { code: c.weather_code, temp: c.temperature_2m, time: new Date() };
-      applyWeatherScene(c.weather_code, c.wind_speed_10m, c.wind_direction_10m);
+      liveWeather = {
+        code: c.weather_code, temp: c.temperature_2m,
+        wind: c.wind_speed_10m, windDir: c.wind_direction_10m, time: new Date(),
+      };
     } catch (err) {
       console.warn("Wetter nicht verfügbar:", err);
-      if (!weather || weather.error) {
-        weather = { error: true };
-        applyWeatherScene(3, 0, 0);
-        precip.kind = "none";
-      }
+      // Ältere gültige Daten bleiben stehen; nur ohne Daten gilt „nicht verfügbar“
+      if (!liveWeather || liveWeather.error) liveWeather = { error: true };
     } finally {
       clearTimeout(timer);
-      renderWeatherBox();
+      applyCurrentWeather();
     }
+  }
+
+  // Zeigt im Modell das Wetter der aktuellen Auswahl (Live oder ausprobiert)
+  function applyCurrentWeather() {
+    if (weatherMode !== "live") applyWeatherScene(D.testWeather[weatherMode], 15, 270);
+    else if (liveWeather && !liveWeather.error) applyWeatherScene(liveWeather.code, liveWeather.wind, liveWeather.windDir);
+    else applyWeatherScene(3, 0, 0); // neutral, ohne Regen oder Schnee
+    renderWeatherBox();
+    renderWeatherMenu();
+  }
+
+  function setWeatherMode(mode) {
+    weatherMode = mode;
+    applyCurrentWeather();
   }
 
   function renderWeatherBox() {
     const ui = D.ui[lang];
     const icon = $("w-icon"), main = $("w-main"), subline = $("w-sub");
-    if (!weather) {
+    if (weatherMode !== "live") {
+      const info = D.weatherCodes[D.testWeather[weatherMode]];
+      icon.textContent = info.icon;
+      main.textContent = ui.kinds[weatherMode];
+      subline.textContent = ui.testWeather;
+    } else if (!liveWeather) {
       icon.textContent = "⏳"; main.textContent = ui.weatherLoading; subline.textContent = "";
-    } else if (weather.error) {
+    } else if (liveWeather.error) {
       icon.textContent = "⚠️"; main.textContent = ui.weatherUnavailable; subline.textContent = "";
     } else {
-      const info = D.weatherCodes[weather.code] || { icon: "❔", de: "Unbekannt", en: "Unknown" };
+      const info = D.weatherCodes[liveWeather.code] || { icon: "❔", de: "Unbekannt", en: "Unknown" };
+      const locale = lang === "de" ? "de-DE" : "en-GB";
       icon.textContent = info.icon;
-      if (weather.test) {
-        main.textContent = info[lang];
-        subline.textContent = ui.testWeather;
-      } else {
-        const temp = Math.round(weather.temp).toLocaleString(lang === "de" ? "de-DE" : "en-GB");
-        main.textContent = `${temp} °C · ${info[lang]}`;
-        const time = weather.time.toLocaleTimeString(lang === "de" ? "de-DE" : "en-GB", { hour: "2-digit", minute: "2-digit" });
-        subline.textContent = `${ui.asOf} ${time}`;
-      }
+      main.textContent = `${Math.round(liveWeather.temp).toLocaleString(locale)} °C · ${info[lang]}`;
+      const time = liveWeather.time.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+      subline.textContent = `${ui.asOf} ${time}`;
     }
+  }
+
+  // Menü „Wetter ausprobieren“: Live + jede Wetterart
+  function renderWeatherMenu() {
+    const menu = $("w-menu"), ui = D.ui[lang];
+    menu.innerHTML = "";
+    ["live"].concat(Object.keys(D.testWeather)).forEach((mode) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      const icon = mode === "live" ? "📡" : D.weatherCodes[D.testWeather[mode]].icon;
+      b.textContent = `${icon} ${mode === "live" ? ui.live : ui.kinds[mode]}`;
+      if (mode === "live") b.className = "live";
+      b.setAttribute("aria-pressed", String(mode === weatherMode));
+      b.addEventListener("click", () => setWeatherMode(mode));
+      menu.append(b);
+    });
   }
 
   // ---------- Regen und Schnee als Partikel ----------
@@ -844,7 +966,10 @@
     document.querySelectorAll("[data-i18n-title]").forEach((el) => el.setAttribute("title", ui[el.dataset.i18nTitle]));
     document.querySelectorAll("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
     $("hint").textContent = isTouch ? ui.hintTouch : ui.hintMouse;
+    labelEls.forEach((el, i) => { el.textContent = landmarks[i].data.text[lang].name; });
+    renderList();
     renderWeatherBox();
+    renderWeatherMenu();
     renderInfo();
     hideTooltip();
   }
@@ -862,7 +987,7 @@
     inner.append(de, en);
     box.append(inner);
     box.hidden = false;
-    ["weather", "hint", "info"].forEach((id) => { $(id).hidden = true; });
+    ["weather", "hint", "info", "list-panel", "labels"].forEach((id) => { $(id).hidden = true; });
     document.querySelector(".bar").hidden = true;
   }
 
@@ -946,6 +1071,7 @@
       gl.drawArrays(rain ? gl.LINES : gl.POINTS, 0, n);
     }
 
+    updateLabels();
     requestAnimationFrame(frame);
   }
 
@@ -955,15 +1081,10 @@
   setLang(lang);
 
   const testKey = new URLSearchParams(location.search).get("wetter");
-  if (testKey && Object.prototype.hasOwnProperty.call(D.testWeather, testKey)) {
-    const code = D.testWeather[testKey];
-    weather = { code, test: true };
-    applyWeatherScene(code, 15, 270);
-    renderWeatherBox();
-  } else {
-    loadWeather();
-    setInterval(loadWeather, 15 * 60 * 1000);
-  }
+  if (testKey && Object.prototype.hasOwnProperty.call(D.testWeather, testKey)) weatherMode = testKey;
+  applyCurrentWeather();
+  loadWeather(); // Live-Wetter immer laden, damit „Live“ jederzeit zurückschalten kann
+  setInterval(loadWeather, 15 * 60 * 1000);
 
   requestAnimationFrame(frame);
 })();
