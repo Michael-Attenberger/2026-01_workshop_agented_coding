@@ -65,6 +65,7 @@ Die App muss **in einer Runde baubar** sein. Deshalb ist das Modell bewusst vere
 - **Liste der Wahrzeichen:** Eine Seitenleiste oder ein Menü listet alle Wahrzeichen. Ein Klick fliegt hin.
 - **Donau leicht animiert:** Das Wasser schimmert oder bewegt sich langsam.
 - **Beschriftung:** Die Namen der Wahrzeichen schweben als Schild über dem Gebäude und lassen sich ein- und ausblenden.
+- **Tag und Nacht** (später ergänzt): Ein Regler stellt die Tageszeit ein, „Jetzt“ zeigt die echte Uhrzeit. Der Sonnenstand passt zu Ingolstadt und zum heutigen Datum. Himmel und Licht wechseln, in der Dämmerung wird es orange, nachts leuchten Fenster, und bei klarem Himmel sind Sterne zu sehen.
 
 ### Bewusst nicht
 
@@ -74,7 +75,6 @@ Die App muss **in einer Runde baubar** sein. Deshalb ist das Modell bewusst vere
 - keine Wegbeschreibung und keine Navigation
 - keine Anmeldung, kein Speichern von Nutzerdaten
 - keine weiteren Sprachen außer Deutsch und Englisch
-- keine Tag-und-Nacht-Funktion (Idee für später)
 
 ## 4. Daten
 

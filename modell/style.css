@@ -22,6 +22,32 @@ html, body {
 #scene.dragging { cursor: grabbing; }
 #scene.over-landmark { cursor: pointer; }
 
+/* Sternenhimmel hinter dem 3D-Bild (Deckkraft setzt app.js je nach Tageszeit und Wetter) */
+#stars {
+  position: fixed;
+  inset: 0 0 35% 0;
+  opacity: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1.5px 1.5px at 8% 12%, #fff, transparent),
+    radial-gradient(1px 1px at 17% 30%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 26% 8%, #fff, transparent),
+    radial-gradient(1px 1px at 33% 22%, #fff, transparent),
+    radial-gradient(2px 2px at 41% 5%, #fff, transparent),
+    radial-gradient(1px 1px at 49% 27%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 57% 14%, #fff, transparent),
+    radial-gradient(1px 1px at 64% 33%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 72% 9%, #fff, transparent),
+    radial-gradient(1px 1px at 80% 24%, #fff, transparent),
+    radial-gradient(2px 2px at 88% 6%, #fff, transparent),
+    radial-gradient(1px 1px at 94% 19%, #fff, transparent),
+    radial-gradient(1px 1px at 12% 40%, #fff, transparent),
+    radial-gradient(1px 1px at 37% 44%, #fff, transparent),
+    radial-gradient(1px 1px at 61% 47%, #fff, transparent),
+    radial-gradient(1px 1px at 85% 42%, #fff, transparent);
+  background-size: 420px 300px;
+}
+
 #flash {
   position: fixed;
   inset: 0;
@@ -236,17 +262,34 @@ button:focus-visible { outline: 3px solid #2f6fd6; outline-offset: 2px; }
   white-space: nowrap;
 }
 
+/* Tageszeit */
+#time {
+  position: fixed;
+  left: 14px;
+  bottom: 12px;
+  width: 300px;
+  padding: 10px 14px;
+}
+.t-row { display: flex; align-items: center; gap: 10px; }
+.t-row + .t-row { margin-top: 6px; }
+.t-row label { font-weight: 600; }
+.t-icon { font-size: 1.3rem; line-height: 1; }
+.t-value { margin-left: auto; font-variant-numeric: tabular-nums; font-size: 0.9rem; color: #555e70; }
+#t-slider { flex: 1; min-width: 0; height: 44px; accent-color: #2f6fd6; cursor: pointer; }
+#t-now { padding: 0 12px; box-shadow: none; background: rgba(47, 111, 214, 0.1); }
+#t-now[aria-pressed="true"] { background: #2f6fd6; color: #fff; }
+
 #hint {
   position: fixed;
   bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
+  right: 14px;
   margin: 0;
   padding: 8px 14px;
   font-size: 0.85rem;
-  max-width: calc(100% - 28px);
+  max-width: calc(100% - 350px);
   text-align: center;
 }
+#info { z-index: 3; }
 
 #error {
   position: fixed;
@@ -277,6 +320,8 @@ button:focus-visible { outline: 3px solid #2f6fd6; outline-offset: 2px; }
     max-height: 45%;
   }
   #info:not([hidden]) ~ #hint { display: none; }
+  #time { left: 12px; right: 12px; width: auto; }
+  #hint { right: auto; left: 50%; transform: translateX(-50%); bottom: 124px; max-width: calc(100% - 24px); }
   .btn-text { display: none; }
   .text-btn { padding: 0; }
   #list-panel { top: 68px; left: 12px; right: 12px; width: auto; max-width: none; }

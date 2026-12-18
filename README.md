@@ -30,6 +30,7 @@ Eine Web-App für Touristen und Besucher. Sie zeigt die Altstadt mit der Donau a
 - **Wetter ausprobieren:** Ein Menü zeigt jede Wetterart auch ohne das echte Wetter, gut für Vorführungen. „Live-Wetter“ schaltet zurück.
 - **Liste der Wahrzeichen** (☰) und **schwebende Namen** über den Gebäuden (🏷️, ein- und ausblendbar)
 - **Fließende Donau** mit Wellen und Strömungsstreifen, dazu **fahrende Schiffe**: Ausflugsschiffe und Lastkähne in beiden Richtungen, unter der Brücke hindurch
+- **Tag und Nacht:** Der Regler „Tageszeit“ stellt die Uhrzeit ein, „Jetzt“ zeigt die echte Uhrzeit. Die Sonne steht wie heute in Ingolstadt. In der Dämmerung wird es orange, nachts leuchten Fenster, und bei klarem Himmel sind Sterne zu sehen.
 - **Deutsch und Englisch** per Umschalter
 
 **Starten**
@@ -37,6 +38,7 @@ Eine Web-App für Touristen und Besucher. Sie zeigt die Altstadt mit der Donau a
 1. Doppelklick auf `modell/index.html`. Ein Server oder eine Installation ist nicht nötig.
 2. Für das Live-Wetter braucht der Rechner Internet. Ohne Internet läuft das Modell trotzdem.
 3. Testwetter über die Adresse: Hänge zum Beispiel `modell/index.html?wetter=regen` an. Weitere Werte sind `klar`, `bewoelkt`, `schnee`, `nebel` und `gewitter`.
+4. Feste Uhrzeit über die Adresse: zum Beispiel `modell/index.html?zeit=22` für 22 Uhr. Beides lässt sich kombinieren: `?wetter=klar&zeit=17.5`.
 
 **Technik**
 

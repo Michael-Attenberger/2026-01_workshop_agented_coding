@@ -98,6 +98,8 @@
   const pickBoxes = []; // Quader zum Anklicken: { min, max, id } (id 0 = normales Haus)
 
   const ID_WATER = -1;
+  const ID_HOUSE = -2;     // normale Häuser (nachts leuchtende Fenster)
+  const ID_SHIP_LIGHT = -3; // Schiffsaufbauten, die nachts leuchten
 
   function pushVert(p, n, c, id) {
     sink.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], id);
@@ -351,16 +353,16 @@
     if (kind === "ausflug") {
       wake(42, 9);
       hull(42, 9, 2.4, hexToRgb("#f4f6f8"));
-      addPrism(rectCorners(-3, 0, 26, 7.2), 2.4, 5.2, hexToRgb("#cfe0ef"), 0);  // Salon mit Fenstern
+      addPrism(rectCorners(-3, 0, 26, 7.2), 2.4, 5.2, hexToRgb("#cfe0ef"), ID_SHIP_LIGHT);  // Salon mit Fenstern
       addPrism(rectCorners(-3, 0, 27, 7.8), 5.2, 5.7, hexToRgb("#2f6fd6"), 0);  // blaues Band
-      addPrism(rectCorners(11, 0, 5, 5.5), 5.7, 8, hexToRgb("#f4f6f8"), 0);    // Steuerhaus
+      addPrism(rectCorners(11, 0, 5, 5.5), 5.7, 8, hexToRgb("#f4f6f8"), ID_SHIP_LIGHT);    // Steuerhaus
       addPrism(rectCorners(-8, 0, 16, 7.4), 7.2, 7.6, hexToRgb("#e05a47"), 0);  // Sonnendach
     } else {
       wake(70, 10);
       hull(70, 10, 2.2, hexToRgb("#3b3f46"));
       ["#c0392b", "#2e86c1", "#e6a23c", "#27ae60"].forEach((c, i) =>
         addPrism(rectCorners(15 - i * 11, 0, 10, 8), 2.2, 5, hexToRgb(c), 0));  // Container
-      addPrism(rectCorners(-30, 0, 6, 8.4), 2.2, 6.5, hexToRgb("#f1f1f1"), 0);  // Steuerhaus
+      addPrism(rectCorners(-30, 0, 6, 8.4), 2.2, 6.5, hexToRgb("#f1f1f1"), ID_SHIP_LIGHT);  // Steuerhaus
       addPrism(rectCorners(-30, 0, 6.6, 9), 6.5, 7, hexToRgb("#3b3f46"), 0);
     }
     sink = verts;
@@ -408,7 +410,7 @@
 
       const h = 8 + rnd() * 9 + (rnd() < 0.1 ? 6 : 0);
       const wall = shade(COLORS.house, 0.94 + rnd() * 0.08);
-      addPrism(rectCorners(x, z, w, d), 0, h, wall, 0);
+      addPrism(rectCorners(x, z, w, d), 0, h, wall, ID_HOUSE);
       let top = h;
       if (rnd() < 0.75) {
         const rh = 4 + rnd() * 3;
@@ -489,13 +491,31 @@
     uniform vec3 uLightDir; uniform vec3 uLight; uniform vec3 uAmbient; uniform vec3 uFogColor;
     uniform float uFogDensity; uniform float uFogStart; uniform float uHorizon0; uniform float uHorizon1;
     uniform float uFlash; uniform float uHover; uniform float uSelected; uniform float uSnow; uniform float uTime;
+    uniform float uNight; // 0 = Tag, 1 = Nacht
+    // Nummern-Codes in aId: >0 Wahrzeichen, 0 sonstiges, -1 Wasser, -2 Haus, -3 beleuchteter Schiffsaufbau
     void main() {
       vec3 n = normalize(vN);
       vec3 base = vC;
-      if (uSnow > 0.0 && n.y > 0.5 && vId > -0.5) base = mix(base, vec3(0.95, 0.96, 1.0), uSnow);
+      bool water = abs(vId + 1.0) < 0.5;
+      if (uSnow > 0.0 && n.y > 0.5 && !water) base = mix(base, vec3(0.95, 0.96, 1.0), uSnow);
       float diff = max(dot(n, uLightDir), 0.0);
       vec3 col = base * (uAmbient + uLight * diff);
-      if (vId < -0.5) {
+      float brightness = min(1.0, uAmbient.g + uLight.g); // wie hell es gerade insgesamt ist
+
+      // Nachts: Fenster an Hauswänden und Wahrzeichen leuchten (Raster aus der Weltposition)
+      if (uNight > 0.01 && (abs(vId + 2.0) < 0.5 || vId > 0.5) && abs(n.y) < 0.2 && vP.y > 1.5) {
+        float along = abs(n.x) > abs(n.z) ? vP.z : vP.x;
+        vec2 g = vec2(along / 4.0, (vP.y - 1.0) / 3.2);
+        vec2 f = fract(g);
+        float inWindow = step(0.3, f.x) * step(f.x, 0.7) * step(0.3, f.y) * step(f.y, 0.75);
+        float r = fract(sin(dot(floor(g) + vec2(n.x * 7.0, n.z * 13.0), vec2(12.9898, 78.233))) * 43758.5453);
+        float lit = inWindow * step(0.45, r); // gut die Hälfte der Fenster ist an
+        col = mix(col, vec3(1.0, 0.8, 0.48) * (0.75 + 0.25 * r), lit * uNight * 0.95);
+      }
+      // Nachts: Salon und Steuerhäuser der Schiffe leuchten
+      if (abs(vId + 3.0) < 0.5) col = mix(col, vec3(1.0, 0.85, 0.55), uNight * 0.8);
+
+      if (water) {
         // Donau: alles wandert nach Osten (+x), bewusst schneller als echt, damit man es sieht
         float w1 = sin(vP.x * 0.035 - uTime * 0.7 + sin(vP.z * 0.05) * 1.2);  // große Wellen, ca. 20 m/s
         float w2 = sin(vP.x * 0.09 + vP.z * 0.13 - uTime * 1.6);              // kleine Kräuselung
@@ -504,10 +524,10 @@
         float lane = sin(vP.z * 0.21 + sin(vP.x * 0.004) * 3.0);
         float along = sin(vP.x * 0.012 - uTime * 0.25 + vP.z * 0.02);
         float streak = smoothstep(0.82, 1.0, lane) * smoothstep(0.1, 0.9, along);
-        col = mix(col, vec3(0.86, 0.93, 1.0), streak * 0.45);
+        col = mix(col, vec3(0.86, 0.93, 1.0) * brightness, streak * 0.45);
         // Glitzer, stärker bei Sonne
         float glint = pow(max(0.0, sin(vP.x * 0.02 + vP.z * 0.25 - uTime * 1.6) * w2), 6.0);
-        col += vec3(0.45) * glint * (uLight.r + 0.15);
+        col += vec3(0.45) * glint * (uLight.r + 0.15 * brightness);
       }
       if (vId > 0.5) {
         if (abs(vId - uSelected) < 0.5) col = mix(col, vec3(1.0), 0.15 + 0.12 * sin(uTime * 4.0));
@@ -992,7 +1012,7 @@
     const icon = $("w-icon"), main = $("w-main"), subline = $("w-sub");
     if (weatherMode !== "live") {
       const info = D.weatherCodes[D.testWeather[weatherMode]];
-      icon.textContent = info.icon;
+      icon.textContent = nightIcon(info.icon);
       main.textContent = ui.kinds[weatherMode];
       subline.textContent = ui.testWeather;
     } else if (!liveWeather) {
@@ -1002,7 +1022,7 @@
     } else {
       const info = D.weatherCodes[liveWeather.code] || { icon: "❔", de: "Unbekannt", en: "Unknown" };
       const locale = lang === "de" ? "de-DE" : "en-GB";
-      icon.textContent = info.icon;
+      icon.textContent = nightIcon(info.icon);
       main.textContent = `${Math.round(liveWeather.temp).toLocaleString(locale)} °C · ${info[lang]}`;
       const time = liveWeather.time.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
       subline.textContent = `${ui.asOf} ${time}`;
@@ -1088,13 +1108,98 @@
     });
     env.fog = lerp(env.fog, envTarget.fog, k);
     env.snow = lerp(env.snow, envTarget.snow, k);
-    const rgb = (c) => `rgb(${c.map((v) => Math.round(v)).join(",")})`;
-    const sky = `linear-gradient(${rgb(env.top)}, ${rgb(env.bottom)})`;
-    if (sky !== lastSky) {
-      document.body.style.background = sky;
-      lastSky = sky;
-    }
   }
+
+  // =========================================================
+  // Tag und Nacht: Sonnenstand für Ingolstadt, Himmel, Licht, Sterne
+  // =========================================================
+  const DEG = Math.PI / 180;
+  const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const NIGHT_SKY = { top: [8, 14, 34], bottom: [24, 36, 66] };
+  const DUSK_COLOR = [255, 140, 80];
+  const MOON_DIR = normalize([0.35, 0.75, -0.45]);
+  let timeMode = "live"; // "live" = echte Uhrzeit, "manual" = Regler
+  let manualHour = 12;
+
+  function currentHour() {
+    if (timeMode === "manual") return manualHour;
+    const d = new Date();
+    return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
+  }
+
+  // Vereinfachte Sonnenformel: Höhe und Richtung der Sonne heute zur Uhrzeit hourLocal
+  function sunPosition(hourLocal) {
+    const now = new Date();
+    const dayOfYear = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 86400000);
+    const decl = -23.44 * Math.cos((2 * Math.PI / 365) * (dayOfYear + 10)) * DEG;
+    const zone = -now.getTimezoneOffset() / 60; // Winterzeit 1, Sommerzeit 2
+    const solarHour = hourLocal - zone + D.location.lon / 15;
+    const H = (solarHour - 12) * 15 * DEG; // Stundenwinkel: + = Nachmittag (Sonne im Westen)
+    const lat = D.location.lat * DEG;
+    const el = Math.asin(Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.cos(H));
+    const az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(lat) - Math.tan(decl) * Math.cos(lat)); // ab Süden, + = Westen
+    // Modell: Norden = -z, Osten = +x
+    return { el, dir: [-Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)] };
+  }
+
+  const starsEl = $("stars");
+  let lastStars = "";
+  function updateDaylight() {
+    const hour = currentHour();
+    const sun = sunPosition(hour);
+    const elDeg = sun.el / DEG;
+    const dayF = smooth(-6, 6, elDeg);              // 0 = Nacht, 1 = Tag (Übergang = Dämmerung)
+    const night = 1 - dayF;
+    const clarity = clamp((env.light[0] - 0.25) / 0.75, 0, 1); // klarer Himmel = 1, trüb = 0
+    const dusk = Math.max(0, 1 - Math.abs(elDeg - 1) / 9) * (0.35 + 0.65 * clarity);
+    const warm = smooth(2, 20, elDeg);              // tiefe Sonne = orangefarbenes Licht
+    const sunCol = [1, lerp(0.62, 1, warm), lerp(0.38, 1, warm)];
+    const moonCol = [0.13, 0.16, 0.26];
+    const nightTint = [0.7, 0.8, 1.15];
+    const light = [0, 1, 2].map((i) => env.light[i] * sunCol[i] * dayF + moonCol[i] * night);
+    const ambient = [0, 1, 2].map((i) => env.ambient[i] * lerp(nightTint[i] * 0.3, 1, dayF));
+    // Licht kommt aus Richtung Sonne, aber nie flacher als ca. 30° – sonst wirkt das Modell
+    // im Winter (Mittagssonne nur ~18° hoch) sehr matt
+    const sunDir = normalize([sun.dir[0], Math.max(sun.dir[1], 0.5), sun.dir[2]]);
+    const dir = normalize([0, 1, 2].map((i) => sunDir[i] * dayF + MOON_DIR[i] * night));
+
+    const top = [0, 1, 2].map((i) => lerp(env.top[i], NIGHT_SKY.top[i], night));
+    const bottom = [0, 1, 2].map((i) => lerp(lerp(env.bottom[i], NIGHT_SKY.bottom[i], night), DUSK_COLOR[i], dusk * 0.55));
+    const rgb = (c) => `rgb(${c.map((v) => Math.round(v)).join(",")})`;
+    const sky = `linear-gradient(${rgb(top)}, ${rgb(bottom)})`;
+    if (sky !== lastSky) { document.body.style.background = sky; lastSky = sky; }
+    const stars = (night * clarity * clarity).toFixed(2);
+    if (stars !== lastStars) { starsEl.style.opacity = stars; lastStars = stars; }
+
+    return { hour, elDeg, dayF, night, dir, light, ambient, fogColor: bottom.map((v) => v / 255) };
+  }
+
+  // ---------- Regler für die Tageszeit ----------
+  const timeSlider = $("t-slider");
+  let lastTimeText = "";
+  let isNight = false;
+  // Nachts zeigt klares Wetter den Mond statt der Sonne
+  const nightIcon = (icon) => (isNight && (icon === "☀️" || icon === "🌤️") ? "🌙" : icon);
+  function renderTimePanel(day, force) {
+    const h = Math.floor(day.hour) % 24, m = Math.floor((day.hour % 1) * 60);
+    const icon = day.elDeg > 6 ? "☀️" : day.elDeg > -6 ? (day.hour < 12 ? "🌅" : "🌇") : "🌙";
+    const text = `${icon}|${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}|${timeMode}|${lang}`;
+    if (text === lastTimeText && !force) return;
+    lastTimeText = text;
+    const wasNight = isNight;
+    isNight = day.night > 0.5;
+    if (wasNight !== isNight) renderWeatherBox(); // ☀️ ↔ 🌙 im Wetter-Kästchen
+    $("t-icon").textContent = icon;
+    $("t-value").textContent = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}` +
+      (timeMode === "live" ? ` · ${D.ui[lang].timeLive}` : "");
+    $("t-now").setAttribute("aria-pressed", String(timeMode === "live"));
+    if (timeMode === "live") timeSlider.value = String(day.hour);
+  }
+  timeSlider.addEventListener("input", () => {
+    timeMode = "manual";
+    manualHour = parseFloat(timeSlider.value) % 24;
+  });
+  $("t-now").addEventListener("click", () => { timeMode = "live"; });
 
   // =========================================================
   // 8. Sprache
@@ -1129,7 +1234,7 @@
     inner.append(de, en);
     box.append(inner);
     box.hidden = false;
-    ["weather", "hint", "info", "list-panel", "labels"].forEach((id) => { $(id).hidden = true; });
+    ["weather", "hint", "info", "list-panel", "labels", "time"].forEach((id) => { $(id).hidden = true; });
     document.querySelector(".bar").hidden = true;
   }
 
@@ -1172,7 +1277,6 @@
     });
   }
 
-  const LIGHT_DIR = normalize([-0.4, 0.8, 0.45]);
   let lastTime = performance.now();
 
   function frame(now) {
@@ -1186,6 +1290,8 @@
     updateFlight(now);
     updateEnv(dt);
     updateFlash(dt);
+    const day = updateDaylight();
+    renderTimePanel(day);
 
     const aspect = canvas.width / Math.max(canvas.height, 1);
     const eye = eyePos();
@@ -1200,10 +1306,11 @@
     gl.disable(gl.BLEND);
     gl.uniformMatrix4fv(u.uViewProj, false, new Float32Array(viewProj));
     gl.uniform3fv(u.uEye, eye);
-    gl.uniform3fv(u.uLightDir, LIGHT_DIR);
-    gl.uniform3fv(u.uLight, env.light);
-    gl.uniform3fv(u.uAmbient, env.ambient);
-    gl.uniform3fv(u.uFogColor, env.bottom.map((v) => v / 255));
+    gl.uniform3fv(u.uLightDir, day.dir);
+    gl.uniform3fv(u.uLight, day.light);
+    gl.uniform3fv(u.uAmbient, day.ambient);
+    gl.uniform3fv(u.uFogColor, day.fogColor);
+    gl.uniform1f(u.uNight, day.night);
     gl.uniform1f(u.uFogDensity, env.fog);
     gl.uniform1f(u.uFogStart, cam.dist * 0.6);
     gl.uniform1f(u.uHorizon0, 3000);
@@ -1247,7 +1354,8 @@
       const projScale = canvas.height / (2 * Math.tan(FOV / 2));
       gl.uniform1f(partProg.u.uSize, p.half * 0.006 * projScale);
       gl.uniform1f(partProg.u.uRound, rain ? 0 : 1);
-      gl.uniform4fv(partProg.u.uColor, rain ? [0.82, 0.86, 0.93, 0.55] : [1, 1, 1, 0.9]);
+      const b = 0.3 + 0.7 * day.dayF; // nachts dunklerer Regen/Schnee
+      gl.uniform4fv(partProg.u.uColor, rain ? [0.82 * b, 0.86 * b, 0.93 * b, 0.55] : [b, b, b, 0.9]);
       gl.drawArrays(rain ? gl.LINES : gl.POINTS, 0, n);
     }
 
@@ -1262,6 +1370,9 @@
 
   const testKey = new URLSearchParams(location.search).get("wetter");
   if (testKey && Object.prototype.hasOwnProperty.call(D.testWeather, testKey)) weatherMode = testKey;
+  // Feste Uhrzeit zum Testen, z. B. index.html?zeit=22.5 (= 22:30)
+  const testHour = parseFloat(new URLSearchParams(location.search).get("zeit"));
+  if (testHour >= 0 && testHour < 24) { timeMode = "manual"; manualHour = testHour; timeSlider.value = String(testHour); }
   applyCurrentWeather();
   loadWeather(); // Live-Wetter immer laden, damit „Live“ jederzeit zurückschalten kann
   setInterval(loadWeather, 15 * 60 * 1000);
