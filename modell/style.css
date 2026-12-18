@@ -1,0 +1,188 @@
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #1d2433;
+  /* Himmel: wird von app.js je nach Wetter gesetzt */
+  background: linear-gradient(#4a90d9, #cfe6f7);
+}
+
+#scene {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+#scene.dragging { cursor: grabbing; }
+#scene.over-landmark { cursor: pointer; }
+
+#flash {
+  position: fixed;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Schwebende Bedienelemente */
+.panel {
+  background: rgba(255, 255, 255, 0.82);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 12px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.15);
+}
+
+.bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  pointer-events: none;
+}
+.bar > * { pointer-events: auto; }
+.bar h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.15);
+}
+.controls { display: flex; gap: 8px; }
+
+button {
+  font: inherit;
+  min-width: 44px;
+  min-height: 44px;
+  border: none;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.85);
+  color: inherit;
+  cursor: pointer;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.15);
+}
+button:hover { background: #fff; }
+button:focus-visible { outline: 3px solid #2f6fd6; outline-offset: 2px; }
+
+.icon-btn { font-size: 1.4rem; line-height: 1; }
+
+.lang {
+  display: flex;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.15);
+}
+.lang button {
+  border-radius: 0;
+  box-shadow: none;
+  font-weight: 600;
+  padding: 0 10px;
+}
+.lang button[aria-pressed="true"] { background: #2f6fd6; color: #fff; }
+
+/* Wetter */
+#weather {
+  position: fixed;
+  top: 72px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  max-width: calc(100% - 28px);
+}
+.w-icon { font-size: 2rem; line-height: 1; }
+.w-main { font-weight: 600; }
+.w-sub { font-size: 0.85rem; color: #555e70; }
+
+/* Infofeld */
+#info {
+  position: fixed;
+  top: 72px;
+  right: 14px;
+  width: 340px;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 150px);
+  overflow: auto;
+  padding: 16px 18px;
+  border-top: 6px solid var(--lm-color, #2f6fd6);
+}
+#info h2 { margin: 0 44px 8px 0; font-size: 1.2rem; }
+#info p { margin: 0 0 10px; line-height: 1.5; }
+#info .tip { margin: 0; font-size: 0.95rem; }
+#info .close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  box-shadow: none;
+  background: transparent;
+}
+#info[hidden] { display: none; }
+
+/* Name unter dem Mauszeiger */
+#tooltip {
+  position: fixed;
+  pointer-events: none;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(20, 24, 33, 0.88);
+  color: #fff;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+#hint {
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 8px 14px;
+  font-size: 0.85rem;
+  max-width: calc(100% - 28px);
+  text-align: center;
+}
+
+#error {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #f3f5f8;
+  font-size: 1.1rem;
+  line-height: 1.6;
+  text-align: center;
+}
+#error[hidden] { display: none; }
+#error div { max-width: 520px; }
+
+/* Handy: Infofeld als Karte am unteren Rand */
+@media (max-width: 640px) {
+  .bar h1 { font-size: 1.05rem; }
+  #weather { top: 68px; }
+  #info {
+    top: auto;
+    bottom: 12px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+    max-height: 45%;
+  }
+  #info:not([hidden]) ~ #hint { display: none; }
+}

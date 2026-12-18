@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ingolstadt 3D</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="scene" aria-label="3D-Modell der Ingolstädter Altstadt"></canvas>
+  <div id="flash" aria-hidden="true"></div>
+
+  <header class="bar">
+    <h1 data-i18n="title">Ingolstadt 3D</h1>
+    <div class="controls">
+      <div class="lang" role="group" data-i18n-label="language" aria-label="Sprache">
+        <button type="button" data-lang="de">DE</button>
+        <button type="button" data-lang="en">EN</button>
+      </div>
+      <button type="button" id="reset" class="icon-btn" data-i18n-label="reset" data-i18n-title="reset" aria-label="Ansicht zurücksetzen" title="Ansicht zurücksetzen">⟲</button>
+    </div>
+  </header>
+
+  <section id="weather" class="panel" aria-live="polite">
+    <span class="w-icon" id="w-icon" aria-hidden="true">⏳</span>
+    <div>
+      <div class="w-main" id="w-main">Wetter wird geladen …</div>
+      <div class="w-sub" id="w-sub"></div>
+    </div>
+  </section>
+
+  <aside id="info" class="panel" hidden aria-live="polite">
+    <button type="button" id="info-close" class="icon-btn close" data-i18n-label="close" aria-label="Schließen">×</button>
+    <h2 id="info-name"></h2>
+    <p id="info-desc"></p>
+    <p class="tip"><strong data-i18n="tip">Gut zu wissen</strong>: <span id="info-tip"></span></p>
+  </aside>
+
+  <div id="tooltip" hidden></div>
+
+  <p id="hint" class="panel"></p>
+
+  <div id="error" hidden></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

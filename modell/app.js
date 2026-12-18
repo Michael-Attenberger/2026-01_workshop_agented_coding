@@ -1,0 +1,969 @@
+// Ingolstadt 3D – virtuelles Modell der Altstadt.
+// Reines JavaScript + WebGL, ohne Bibliotheken.
+(function () {
+  "use strict";
+
+  const D = window.APP_DATA;
+  const $ = (id) => document.getElementById(id);
+  const isTouch = window.matchMedia("(pointer: coarse)").matches;
+  const canvas = $("scene");
+
+  // =========================================================
+  // 1. Mathe: Vektoren und 4×4-Matrizen (spaltenweise wie WebGL)
+  // =========================================================
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const normalize = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  function perspective(fovy, aspect, near, far) {
+    const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+    return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0];
+  }
+
+  function lookAt(eye, target, up) {
+    const z = normalize(sub(eye, target));
+    const x = normalize(cross(up, z));
+    const y = cross(z, x);
+    return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+      -dot(x, eye), -dot(y, eye), -dot(z, eye), 1];
+  }
+
+  function multiply(a, b) {
+    const out = new Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        let s = 0;
+        for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+        out[c * 4 + r] = s;
+      }
+    }
+    return out;
+  }
+
+  function invert(m) {
+    const [a00, a01, a02, a03, a10, a11, a12, a13, a20, a21, a22, a23, a30, a31, a32, a33] = m;
+    const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10;
+    const b03 = a01 * a12 - a02 * a11, b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12;
+    const b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30, b08 = a20 * a33 - a23 * a30;
+    const b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+    let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+    if (!det) return null;
+    det = 1 / det;
+    return [
+      (a11 * b11 - a12 * b10 + a13 * b09) * det, (a02 * b10 - a01 * b11 - a03 * b09) * det,
+      (a31 * b05 - a32 * b04 + a33 * b03) * det, (a22 * b04 - a21 * b05 - a23 * b03) * det,
+      (a12 * b08 - a10 * b11 - a13 * b07) * det, (a00 * b11 - a02 * b08 + a03 * b07) * det,
+      (a32 * b02 - a30 * b05 - a33 * b01) * det, (a20 * b05 - a22 * b02 + a23 * b01) * det,
+      (a10 * b10 - a11 * b08 + a13 * b06) * det, (a01 * b08 - a00 * b10 - a03 * b06) * det,
+      (a30 * b04 - a31 * b02 + a33 * b00) * det, (a21 * b02 - a20 * b04 - a23 * b00) * det,
+      (a11 * b07 - a10 * b09 - a12 * b06) * det, (a00 * b09 - a01 * b07 + a02 * b06) * det,
+      (a31 * b01 - a30 * b03 - a32 * b00) * det, (a20 * b03 - a21 * b01 + a22 * b00) * det,
+    ];
+  }
+
+  function transform(m, v) {
+    const out = [0, 0, 0, 0];
+    for (let r = 0; r < 4; r++) out[r] = m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2] + m[12 + r] * v[3];
+    return out;
+  }
+
+  function hexToRgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  }
+  const shade = (c, f) => [clamp(c[0] * f, 0, 1), clamp(c[1] * f, 0, 1), clamp(c[2] * f, 0, 1)];
+
+  // Zufall mit festem Startwert: das Modell sieht bei jedem Start gleich aus
+  function seededRandom(seed) {
+    return function () {
+      seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // =========================================================
+  // 2. Geometrie: alles landet in einer Liste von Dreiecken
+  //    pro Ecke: Position (3), Normale (3), Farbe (3), Wahrzeichen-Nummer (1)
+  // =========================================================
+  const verts = [];
+  const pickBoxes = []; // Quader zum Anklicken: { min, max, id } (id 0 = normales Haus)
+
+  const ID_WATER = -1;
+
+  function pushVert(p, n, c, id) {
+    verts.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], id);
+  }
+
+  // Vieleck mit nach außen zeigender Normale (bezogen auf den Mittelpunkt des Körpers)
+  function addPoly(pts, center, color, id) {
+    let n = normalize(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0])));
+    const mid = [0, 0, 0];
+    pts.forEach((p) => { mid[0] += p[0] / pts.length; mid[1] += p[1] / pts.length; mid[2] += p[2] / pts.length; });
+    if (dot(n, sub(mid, center)) < 0) n = [-n[0], -n[1], -n[2]];
+    for (let i = 1; i < pts.length - 1; i++) {
+      pushVert(pts[0], n, color, id);
+      pushVert(pts[i], n, color, id);
+      pushVert(pts[i + 1], n, color, id);
+    }
+  }
+
+  // Ecken eines Rechtecks im Grundriss, optional gedreht (Grad)
+  function rectCorners(x, z, w, d, rot) {
+    const a = ((rot || 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    return [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]
+      .map(([px, pz]) => [x + px * c - pz * s, z + px * s + pz * c]);
+  }
+
+  function boundsOf(corners, y0, y1) {
+    const xs = corners.map((c) => c[0]), zs = corners.map((c) => c[1]);
+    return { min: [Math.min(...xs), y0, Math.min(...zs)], max: [Math.max(...xs), y1, Math.max(...zs)] };
+  }
+
+  // Quader (ohne Boden) aus 4 Grundriss-Ecken
+  function addPrism(corners, y0, y1, color, id) {
+    const cx = (corners[0][0] + corners[2][0]) / 2, cz = (corners[0][1] + corners[2][1]) / 2;
+    const center = [cx, (y0 + y1) / 2, cz];
+    addPoly(corners.map((c) => [c[0], y1, c[1]]), [cx, y0 - 1, cz], color, id);
+    const sideColor = shade(color, 0.97);
+    for (let i = 0; i < 4; i++) {
+      const a = corners[i], b = corners[(i + 1) % 4];
+      addPoly([[a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]]], center, sideColor, id);
+    }
+  }
+
+  // Turmspitze
+  function addPyramid(corners, y, h, color, id) {
+    const cx = (corners[0][0] + corners[2][0]) / 2, cz = (corners[0][1] + corners[2][1]) / 2;
+    const apex = [cx, y + h, cz], center = [cx, y + h / 4, cz];
+    for (let i = 0; i < 4; i++) {
+      const a = corners[i], b = corners[(i + 1) % 4];
+      addPoly([[a[0], y, a[1]], [b[0], y, b[1]], apex], center, color, id);
+    }
+  }
+
+  // Satteldach, First entlang der längeren Seite
+  function addGable(x, z, w, d, y, h, color, id) {
+    const x0 = x - w / 2, x1 = x + w / 2, z0 = z - d / 2, z1 = z + d / 2, yr = y + h;
+    const center = [x, y + h / 3, z];
+    const gableColor = shade(color, 1.12);
+    if (w >= d) {
+      addPoly([[x0, y, z0], [x1, y, z0], [x1, yr, z], [x0, yr, z]], center, color, id);
+      addPoly([[x0, y, z1], [x1, y, z1], [x1, yr, z], [x0, yr, z]], center, color, id);
+      addPoly([[x0, y, z0], [x0, y, z1], [x0, yr, z]], center, gableColor, id);
+      addPoly([[x1, y, z0], [x1, y, z1], [x1, yr, z]], center, gableColor, id);
+    } else {
+      addPoly([[x0, y, z0], [x0, y, z1], [x, yr, z1], [x, yr, z0]], center, color, id);
+      addPoly([[x1, y, z0], [x1, y, z1], [x, yr, z1], [x, yr, z0]], center, color, id);
+      addPoly([[x0, y, z0], [x1, y, z0], [x, yr, z0]], center, gableColor, id);
+      addPoly([[x0, y, z1], [x1, y, z1], [x, yr, z1]], center, gableColor, id);
+    }
+  }
+
+  // Flaches Rechteck auf dem Boden
+  function addFlat(x0, z0, x1, z1, y, color, id) {
+    addPoly([[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], [(x0 + x1) / 2, y - 1, (z0 + z1) / 2], color, id || 0);
+  }
+
+  // ---------- Altstadt-Umriss ----------
+  const T = D.oldTown;
+  function townMetric(x, z) {
+    return Math.pow(Math.abs(x - T.cx) / T.rx, T.power) + Math.pow(Math.abs(z - T.cz) / T.rz, T.power);
+  }
+  function townOutline(count) {
+    const pts = [];
+    for (let i = 0; i < count; i++) {
+      const t = (i / count) * Math.PI * 2, c = Math.cos(t), s = Math.sin(t);
+      pts.push([
+        T.cx + T.rx * Math.sign(c) * Math.pow(Math.abs(c), 2 / T.power),
+        T.cz + T.rz * Math.sign(s) * Math.pow(Math.abs(s), 2 / T.power),
+      ]);
+    }
+    return pts;
+  }
+  function streetExtent(z) {
+    // halbe Breite der Altstadt in Höhe z
+    const r = 1 - Math.pow(Math.abs(z - T.cz) / T.rz, T.power);
+    return r <= 0 ? 0 : T.rx * Math.pow(r, 1 / T.power);
+  }
+  function streetExtentZ(x) {
+    const r = 1 - Math.pow(Math.abs(x - T.cx) / T.rx, T.power);
+    return r <= 0 ? 0 : T.rz * Math.pow(r, 1 / T.power);
+  }
+
+  function hitsStreet(x0, z0, x1, z1, margin) {
+    return D.streets.some((s) => {
+      const half = s.width / 2 + margin;
+      return s.axis === "x"
+        ? z1 > s.at - half && z0 < s.at + half
+        : x1 > s.at - half && x0 < s.at + half;
+    });
+  }
+  const overlaps = (a, x0, z0, x1, z1, m) =>
+    x1 > a.min[0] - m && x0 < a.max[0] + m && z1 > a.min[2] - m && z0 < a.max[2] + m;
+
+  // ---------- Wahrzeichen ----------
+  const landmarks = D.landmarks.map((lm, i) => {
+    const id = i + 1;
+    const wall = hexToRgb(lm.color);
+    const roof = shade(wall, 0.72);
+    const bounds = { min: [Infinity, 0, Infinity], max: [-Infinity, 0, -Infinity] };
+    lm.parts.forEach((p) => {
+      const y = p.y || 0;
+      const corners = rectCorners(p.x, p.z, p.w, p.d, p.rot);
+      if (p.type === "box") addPrism(corners, y, y + p.h, wall, id);
+      else if (p.type === "pyramid") addPyramid(corners, y, p.h, roof, id);
+      else if (p.type === "gable") addGable(p.x, p.z, p.w, p.d, y, p.h, roof, id);
+      const b = boundsOf(corners, y, y + p.h);
+      pickBoxes.push({ min: b.min, max: b.max, id });
+      for (let k = 0; k < 3; k++) {
+        bounds.min[k] = Math.min(bounds.min[k], b.min[k]);
+        bounds.max[k] = Math.max(bounds.max[k], b.max[k]);
+      }
+    });
+    return {
+      id, data: lm, bounds,
+      center: [(bounds.min[0] + bounds.max[0]) / 2, bounds.max[1] * 0.35, (bounds.min[2] + bounds.max[2]) / 2],
+      size: Math.max(bounds.max[0] - bounds.min[0], bounds.max[2] - bounds.min[2], bounds.max[1]),
+    };
+  });
+
+  // ---------- Boden, Altstadt, Straßen, Donau, Brücke ----------
+  const COLORS = {
+    grass: hexToRgb("#9fb97c"),
+    paved: hexToRgb("#ddd6c8"),
+    street: hexToRgb("#c2baab"),
+    water: hexToRgb("#4f8fc4"),
+    bridge: hexToRgb("#a9a39a"),
+    wall: hexToRgb("#b5ab9d"),
+    house: hexToRgb("#ece7dd"),
+    roof: hexToRgb("#a98575"),
+    tree: hexToRgb("#5e8d4c"),
+    trunk: hexToRgb("#7a5b3e"),
+  };
+  const R = D.river, B = D.bridge;
+
+  addFlat(-7000, -7000, 7000, 7000, 0, COLORS.grass);
+
+  const outline = townOutline(96);
+  for (let i = 0; i < outline.length; i++) {
+    const a = outline[i], b = outline[(i + 1) % outline.length];
+    addPoly([[T.cx, 0.5, T.cz], [a[0], 0.5, a[1]], [b[0], 0.5, b[1]]], [T.cx, -1, T.cz], COLORS.paved, 0);
+  }
+
+  D.streets.forEach((s) => {
+    const h = s.width / 2;
+    if (s.axis === "x") { const e = streetExtent(s.at); addFlat(T.cx - e, s.at - h, T.cx + e, s.at + h, 1, COLORS.street); }
+    else { const e = streetExtentZ(s.at); addFlat(s.at - h, T.cz - e, s.at + h, T.cz + e, 1, COLORS.street); }
+  });
+  D.squares.forEach((q) => addFlat(q.x0, q.z0, q.x1, q.z1, 1, COLORS.street));
+
+  // Straße zur Brücke und weiter nach Süden
+  addFlat(B.x - 7, T.cz + T.rz - 5, B.x + 7, 1100, 1, COLORS.street);
+  addFlat(-7000, R.z0, 7000, R.z1, 1.5, COLORS.water, ID_WATER);
+  addPrism(rectCorners(B.x, (R.z0 + R.z1) / 2, B.width, R.z1 - R.z0 + 24), 1.6, 4, COLORS.bridge, 0);
+
+  // ---------- Normale Häuser ----------
+  const rnd = seededRandom(1385);
+  const clearZones = landmarks.map((l) => l.bounds);
+  const GRID = 23;
+  for (let gz = T.cz - T.rz; gz <= T.cz + T.rz; gz += GRID) {
+    for (let gx = T.cx - T.rx; gx <= T.cx + T.rx; gx += GRID) {
+      const w = 15 + rnd() * 5, d = 15 + rnd() * 5;
+      const x = gx + (rnd() - 0.5) * 3, z = gz + (rnd() - 0.5) * 3;
+      const x0 = x - w / 2, x1 = x + w / 2, z0 = z - d / 2, z1 = z + d / 2;
+      if ([[x0, z0], [x1, z0], [x1, z1], [x0, z1]].some(([px, pz]) => townMetric(px, pz) > 0.9)) continue;
+      if (hitsStreet(x0, z0, x1, z1, 2)) continue;
+      if (D.squares.some((q) => x1 > q.x0 && x0 < q.x1 && z1 > q.z0 && z0 < q.z1)) continue;
+      if (clearZones.some((b) => overlaps(b, x0, z0, x1, z1, 8))) continue;
+
+      const h = 8 + rnd() * 9 + (rnd() < 0.1 ? 6 : 0);
+      const wall = shade(COLORS.house, 0.94 + rnd() * 0.08);
+      addPrism(rectCorners(x, z, w, d), 0, h, wall, 0);
+      let top = h;
+      if (rnd() < 0.75) {
+        const rh = 4 + rnd() * 3;
+        addGable(x, z, w, d, h, rh, shade(COLORS.roof, 0.9 + rnd() * 0.2), 0);
+        top += rh;
+      }
+      pickBoxes.push({ min: [x0, 0, z0], max: [x1, top, z1], id: 0 });
+    }
+  }
+
+  // ---------- Stadtmauer (einzelne Mauerblöcke entlang des Umrisses) ----------
+  const fine = townOutline(2400);
+  let walked = 0;
+  for (let i = 1; i < fine.length; i++) {
+    walked += Math.hypot(fine[i][0] - fine[i - 1][0], fine[i][1] - fine[i - 1][1]);
+    if (walked < 9) continue;
+    walked = 0;
+    const [x, z] = fine[i];
+    if (hitsStreet(x - 3, z - 3, x + 3, z + 3, 3)) continue;
+    if (clearZones.some((b) => overlaps(b, x - 3, z - 3, x + 3, z + 3, 6))) continue;
+    addPrism(rectCorners(x, z, 6, 6), 0, 8, COLORS.wall, 0);
+    pickBoxes.push({ min: [x - 3, 0, z - 3], max: [x + 3, 8, z + 3], id: 0 });
+  }
+
+  // ---------- Bäume: Grüngürtel um die Altstadt und Park südlich der Donau ----------
+  function addTree(x, z) {
+    const s = 0.8 + rnd() * 0.5;
+    addPrism(rectCorners(x, z, 1.4, 1.4), 0, 3 * s, COLORS.trunk, 0);
+    addPyramid(rectCorners(x, z, 9 * s, 9 * s, rnd() * 90), 2.5 * s, 13 * s, shade(COLORS.tree, 0.85 + rnd() * 0.3), 0);
+  }
+  for (let i = 0; i < 1400; i++) {
+    const x = -1050 + rnd() * 2100, z = -700 + rnd() * 1070;
+    const m = townMetric(x, z);
+    if (m < 1.25 || m > 3.2 || z > R.z0 - 12 || Math.abs(x - B.x) < 14) continue;
+    addTree(x, z);
+  }
+  for (let i = 0; i < 260; i++) {
+    const x = -400 + rnd() * 1150, z = R.z1 + 25 + rnd() * 330;
+    if (Math.abs(x - B.x) < 14) continue;
+    addTree(x, z);
+  }
+
+  // =========================================================
+  // 3. WebGL einrichten und Shader
+  // =========================================================
+  const gl = (() => {
+    const opts = { antialias: true, alpha: true, premultipliedAlpha: true };
+    try { return canvas.getContext("webgl", opts) || canvas.getContext("experimental-webgl", opts); }
+    catch (e) { return null; }
+  })();
+
+  let lang = (navigator.language || "de").toLowerCase().startsWith("de") ? "de" : "en";
+
+  if (!gl) {
+    showFatal();
+    return;
+  }
+
+  const MAIN_VS = `
+    attribute vec3 aPos; attribute vec3 aNormal; attribute vec3 aColor; attribute float aId;
+    uniform mat4 uViewProj; uniform vec3 uEye;
+    varying vec3 vN; varying vec3 vC; varying float vD; varying float vId;
+    void main() {
+      vN = aNormal; vC = aColor; vId = aId;
+      vD = distance(aPos, uEye);
+      gl_Position = uViewProj * vec4(aPos, 1.0);
+    }`;
+
+  const MAIN_FS = `
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
+    precision mediump float;
+    #endif
+    varying vec3 vN; varying vec3 vC; varying float vD; varying float vId;
+    uniform vec3 uLightDir; uniform vec3 uLight; uniform vec3 uAmbient; uniform vec3 uFogColor;
+    uniform float uFogDensity; uniform float uFogStart; uniform float uHorizon0; uniform float uHorizon1;
+    uniform float uFlash; uniform float uHover; uniform float uSelected; uniform float uSnow; uniform float uTime;
+    void main() {
+      vec3 n = normalize(vN);
+      vec3 base = vC;
+      if (uSnow > 0.0 && n.y > 0.5 && vId > -0.5) base = mix(base, vec3(0.95, 0.96, 1.0), uSnow);
+      float diff = max(dot(n, uLightDir), 0.0);
+      vec3 col = base * (uAmbient + uLight * diff);
+      if (vId > 0.5) {
+        if (abs(vId - uSelected) < 0.5) col = mix(col, vec3(1.0), 0.15 + 0.12 * sin(uTime * 4.0));
+        else if (abs(vId - uHover) < 0.5) col = mix(col, vec3(1.0), 0.3);
+      }
+      float d = max(vD - uFogStart, 0.0) * uFogDensity;
+      float fog = max(1.0 - exp(-d * d), smoothstep(uHorizon0, uHorizon1, vD));
+      col = mix(col, uFogColor, fog);
+      col += vec3(uFlash);
+      gl_FragColor = vec4(col, 1.0);
+    }`;
+
+  const PART_VS = `
+    attribute vec3 aPos;
+    uniform mat4 uViewProj; uniform float uSize;
+    void main() {
+      gl_Position = uViewProj * vec4(aPos, 1.0);
+      gl_PointSize = clamp(uSize / gl_Position.w, 1.5, 9.0);
+    }`;
+
+  const PART_FS = `
+    precision mediump float;
+    uniform vec4 uColor; uniform float uRound;
+    void main() {
+      if (uRound > 0.5) { vec2 p = gl_PointCoord - 0.5; if (dot(p, p) > 0.25) discard; }
+      gl_FragColor = uColor;
+    }`;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  function program(vs, fs, attribs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    attribs.forEach((name, i) => gl.bindAttribLocation(p, i, name));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {};
+    const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) {
+      const name = gl.getActiveUniform(p, i).name;
+      u[name] = gl.getUniformLocation(p, name);
+    }
+    return { p, u };
+  }
+
+  let mainProg, partProg;
+  try {
+    mainProg = program(MAIN_VS, MAIN_FS, ["aPos", "aNormal", "aColor", "aId"]);
+    partProg = program(PART_VS, PART_FS, ["aPos"]);
+  } catch (e) {
+    console.error(e);
+    showFatal();
+    return;
+  }
+
+  const sceneBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, sceneBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+  const sceneCount = verts.length / 10;
+  verts.length = 0;
+
+  gl.enable(gl.DEPTH_TEST);
+
+  // =========================================================
+  // 4. Kamera: kreist um einen Zielpunkt
+  // =========================================================
+  const PITCH_MIN = (8 * Math.PI) / 180;
+  const PITCH_MAX = (85 * Math.PI) / 180;
+  const DIST_MIN = 60, DIST_MAX = 2400;
+  const FOV = (45 * Math.PI) / 180;
+  const START = { target: [0, 0, 40], yaw: 0.45, pitch: 0.62, dist: isTouch ? 1700 : 1350 };
+  const cam = { target: START.target.slice(), yaw: START.yaw, pitch: START.pitch, dist: START.dist };
+  let flight = null;
+
+  function clampCam() {
+    cam.pitch = clamp(cam.pitch, PITCH_MIN, PITCH_MAX);
+    cam.dist = clamp(cam.dist, DIST_MIN, DIST_MAX);
+    cam.target[0] = clamp(cam.target[0], -1100, 1100);
+    cam.target[2] = clamp(cam.target[2], -800, 900);
+  }
+
+  function eyePos() {
+    const c = Math.cos(cam.pitch);
+    return [
+      cam.target[0] + cam.dist * c * Math.sin(cam.yaw),
+      cam.target[1] + cam.dist * Math.sin(cam.pitch),
+      cam.target[2] + cam.dist * c * Math.cos(cam.yaw),
+    ];
+  }
+
+  function flyTo(to) {
+    let dyaw = (to.yaw - cam.yaw) % (Math.PI * 2);
+    if (dyaw > Math.PI) dyaw -= Math.PI * 2;
+    if (dyaw < -Math.PI) dyaw += Math.PI * 2;
+    flight = {
+      from: { target: cam.target.slice(), yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist },
+      to: { target: to.target.slice(), yaw: cam.yaw + dyaw, pitch: to.pitch, dist: to.dist },
+      start: performance.now(),
+      duration: 1000,
+    };
+  }
+
+  function updateFlight(now) {
+    if (!flight) return;
+    const t = clamp((now - flight.start) / flight.duration, 0, 1);
+    const k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    const f = flight.from, to = flight.to;
+    for (let i = 0; i < 3; i++) cam.target[i] = lerp(f.target[i], to.target[i], k);
+    cam.yaw = lerp(f.yaw, to.yaw, k);
+    cam.pitch = lerp(f.pitch, to.pitch, k);
+    cam.dist = lerp(f.dist, to.dist, k);
+    if (t >= 1) flight = null;
+  }
+
+  function resetView() {
+    flyTo(START);
+  }
+
+  // =========================================================
+  // 5. Bedienung mit Maus und Fingern
+  // =========================================================
+  const pointers = new Map();
+  let gesture = null; // Daten der aktuellen Geste
+  let viewProj = null;
+
+  function rotate(dx, dy) {
+    cam.yaw -= dx * 0.006;
+    cam.pitch += dy * 0.005;
+    clampCam();
+  }
+
+  function pan(dx, dy) {
+    const k = cam.dist * 0.0013;
+    const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)];
+    const forward = [-Math.sin(cam.yaw), 0, -Math.cos(cam.yaw)];
+    cam.target[0] += -right[0] * dx * k + forward[0] * dy * k;
+    cam.target[2] += -right[2] * dx * k + forward[2] * dy * k;
+    clampCam();
+  }
+
+  function twoFingerState() {
+    const [a, b] = [...pointers.values()];
+    return { dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    flight = null;
+    hideTooltip();
+    if (pointers.size === 1) {
+      gesture = { startX: e.clientX, startY: e.clientY, moved: 0, panMode: e.button === 2 || e.shiftKey, button: e.button };
+    } else if (pointers.size === 2) {
+      gesture = Object.assign({ moved: 99, two: true }, twoFingerState());
+    }
+    canvas.classList.add("dragging");
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    const p = pointers.get(e.pointerId);
+    if (!p) {
+      if (e.pointerType === "mouse") updateHover(e.clientX, e.clientY);
+      return;
+    }
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    p.x = e.clientX; p.y = e.clientY;
+    if (pointers.size === 1 && gesture && !gesture.two) {
+      gesture.moved = Math.max(gesture.moved, Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY));
+      if (gesture.panMode) pan(dx, dy);
+      else rotate(dx, dy);
+    } else if (pointers.size === 2 && gesture && gesture.two) {
+      const s = twoFingerState();
+      if (s.dist > 0 && gesture.dist > 0) cam.dist *= gesture.dist / s.dist;
+      pan(s.mx - gesture.mx, s.my - gesture.my);
+      clampCam();
+      Object.assign(gesture, s);
+    }
+  });
+
+  function endPointer(e) {
+    if (!pointers.has(e.pointerId)) return;
+    const wasSingle = pointers.size === 1;
+    pointers.delete(e.pointerId);
+    if (e.type === "pointerup" && wasSingle && gesture && !gesture.two && gesture.moved < 6 && gesture.button === 0) {
+      handleClick(e.clientX, e.clientY);
+    }
+    if (pointers.size === 0) {
+      gesture = null;
+      canvas.classList.remove("dragging");
+    } else if (pointers.size === 1) {
+      // vom Zoomen zurück zum Drehen: nicht als Klick werten
+      gesture = { startX: 0, startY: 0, moved: 99, panMode: false, button: -1 };
+    }
+  }
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hideTooltip(); });
+
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    flight = null;
+    const delta = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
+    cam.dist *= Math.exp(delta * 0.0012);
+    clampCam();
+  }, { passive: false });
+
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  $("reset").addEventListener("click", () => { closeInfo(); resetView(); });
+
+  // =========================================================
+  // 6. Anklicken: Strahl von der Maus gegen alle Gebäude-Quader
+  // =========================================================
+  function pickAt(clientX, clientY) {
+    if (!viewProj) return 0;
+    const inv = invert(viewProj);
+    if (!inv) return 0;
+    const rect = canvas.getBoundingClientRect();
+    const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
+    const a = transform(inv, [nx, ny, -1, 1]), b = transform(inv, [nx, ny, 1, 1]);
+    const p0 = [a[0] / a[3], a[1] / a[3], a[2] / a[3]];
+    const p1 = [b[0] / b[3], b[1] / b[3], b[2] / b[3]];
+    const dir = sub(p1, p0);
+
+    let best = Infinity, bestId = 0;
+    for (const box of pickBoxes) {
+      let tmin = 0, tmax = best;
+      let hit = true;
+      for (let k = 0; k < 3; k++) {
+        if (Math.abs(dir[k]) < 1e-9) {
+          if (p0[k] < box.min[k] || p0[k] > box.max[k]) { hit = false; break; }
+        } else {
+          let t1 = (box.min[k] - p0[k]) / dir[k], t2 = (box.max[k] - p0[k]) / dir[k];
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          tmin = Math.max(tmin, t1);
+          tmax = Math.min(tmax, t2);
+          if (tmin > tmax) { hit = false; break; }
+        }
+      }
+      if (hit && tmin < best) { best = tmin; bestId = box.id; }
+    }
+    return bestId;
+  }
+
+  let hoverId = 0;
+  let selectedId = 0;
+  const tooltip = $("tooltip");
+
+  function updateHover(x, y) {
+    hoverId = pickAt(x, y);
+    canvas.classList.toggle("over-landmark", hoverId > 0);
+    if (hoverId > 0) {
+      tooltip.textContent = landmarks[hoverId - 1].data.text[lang].name;
+      tooltip.hidden = false;
+      tooltip.style.left = x + 14 + "px";
+      tooltip.style.top = y + 14 + "px";
+    } else {
+      tooltip.hidden = true;
+    }
+  }
+  function hideTooltip() {
+    hoverId = 0;
+    tooltip.hidden = true;
+    canvas.classList.remove("over-landmark");
+  }
+
+  function handleClick(x, y) {
+    const id = pickAt(x, y);
+    if (id > 0) selectLandmark(id);
+    else closeInfo();
+  }
+
+  function selectLandmark(id) {
+    selectedId = id;
+    renderInfo();
+    const lm = landmarks[id - 1];
+    flyTo({
+      target: lm.center,
+      yaw: cam.yaw,
+      pitch: 0.5,
+      dist: clamp(lm.size * 3.2, 150, 420),
+    });
+  }
+
+  function renderInfo() {
+    const info = $("info");
+    if (!selectedId) { info.hidden = true; return; }
+    const lm = landmarks[selectedId - 1].data;
+    const t = lm.text[lang];
+    $("info-name").textContent = t.name;
+    $("info-desc").textContent = t.desc;
+    $("info-tip").textContent = t.tip;
+    info.style.setProperty("--lm-color", lm.color);
+    info.hidden = false;
+  }
+
+  function closeInfo() {
+    selectedId = 0;
+    $("info").hidden = true;
+  }
+  $("info-close").addEventListener("click", closeInfo);
+
+  // =========================================================
+  // 7. Wetter: Live-Daten von Open-Meteo und Darstellung im Modell
+  // =========================================================
+  const PROFILES = {
+    klar:     { top: [74, 144, 217],  bottom: [207, 230, 247], light: [1.0, 0.96, 0.88],   ambient: [0.5, 0.53, 0.6],    fog: 0.00015, snow: 0 },
+    bewoelkt: { top: [128, 140, 153], bottom: [200, 206, 213], light: [0.55, 0.56, 0.58],  ambient: [0.62, 0.63, 0.66], fog: 0.0004,  snow: 0 },
+    regen:    { top: [86, 97, 110],   bottom: [160, 168, 177], light: [0.38, 0.39, 0.42],  ambient: [0.55, 0.57, 0.6],  fog: 0.0006,  snow: 0 },
+    schnee:   { top: [176, 186, 198], bottom: [228, 232, 237], light: [0.5, 0.51, 0.55],   ambient: [0.66, 0.67, 0.7],  fog: 0.0008,  snow: 0.85 },
+    nebel:    { top: [190, 194, 198], bottom: [205, 208, 211], light: [0.3, 0.3, 0.31],    ambient: [0.68, 0.68, 0.69], fog: 0.0016,  snow: 0 },
+    gewitter: { top: [40, 46, 58],    bottom: [100, 108, 118], light: [0.28, 0.28, 0.32],  ambient: [0.42, 0.43, 0.48], fog: 0.0007,  snow: 0 },
+  };
+
+  // Werte gleiten weich zum neuen Wetter
+  const env = JSON.parse(JSON.stringify(PROFILES.bewoelkt));
+  let envTarget = PROFILES.bewoelkt;
+  let lastSky = "";
+
+  const precip = { kind: "none", amount: 0, windX: 0, windZ: 0, thunder: false };
+  let weather = null; // { code, temp, time, test } oder { error: true }
+
+  function applyWeatherScene(code, windKmh, windDirDeg) {
+    const info = D.weatherCodes[code] || D.weatherCodes[3];
+    envTarget = PROFILES[info.kind];
+    precip.kind = info.kind === "regen" || info.kind === "gewitter" ? "rain" : info.kind === "schnee" ? "snow" : "none";
+    precip.amount = info.kind === "gewitter" ? 1 : info.amount;
+    precip.thunder = info.kind === "gewitter";
+    // Wind: Richtung gibt an, woher er weht (0° = Norden). Norden ist im Modell -z.
+    const strength = clamp((windKmh || 0) / 40, 0, 0.8);
+    const a = ((windDirDeg || 0) * Math.PI) / 180;
+    precip.windX = -Math.sin(a) * strength;
+    precip.windZ = Math.cos(a) * strength;
+  }
+
+  function weatherUrl() {
+    const { lat, lon } = D.location;
+    return "https://api.open-meteo.com/v1/forecast" +
+      `?latitude=${lat}&longitude=${lon}` +
+      "&current=weather_code,temperature_2m,wind_speed_10m,wind_direction_10m" +
+      "&timezone=Europe%2FBerlin";
+  }
+
+  async function loadWeather() {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const res = await fetch(weatherUrl(), { signal: ctrl.signal });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const c = (await res.json()).current;
+      weather = { code: c.weather_code, temp: c.temperature_2m, time: new Date() };
+      applyWeatherScene(c.weather_code, c.wind_speed_10m, c.wind_direction_10m);
+    } catch (err) {
+      console.warn("Wetter nicht verfügbar:", err);
+      if (!weather || weather.error) {
+        weather = { error: true };
+        applyWeatherScene(3, 0, 0);
+        precip.kind = "none";
+      }
+    } finally {
+      clearTimeout(timer);
+      renderWeatherBox();
+    }
+  }
+
+  function renderWeatherBox() {
+    const ui = D.ui[lang];
+    const icon = $("w-icon"), main = $("w-main"), subline = $("w-sub");
+    if (!weather) {
+      icon.textContent = "⏳"; main.textContent = ui.weatherLoading; subline.textContent = "";
+    } else if (weather.error) {
+      icon.textContent = "⚠️"; main.textContent = ui.weatherUnavailable; subline.textContent = "";
+    } else {
+      const info = D.weatherCodes[weather.code] || { icon: "❔", de: "Unbekannt", en: "Unknown" };
+      icon.textContent = info.icon;
+      if (weather.test) {
+        main.textContent = info[lang];
+        subline.textContent = ui.testWeather;
+      } else {
+        const temp = Math.round(weather.temp).toLocaleString(lang === "de" ? "de-DE" : "en-GB");
+        main.textContent = `${temp} °C · ${info[lang]}`;
+        const time = weather.time.toLocaleTimeString(lang === "de" ? "de-DE" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+        subline.textContent = `${ui.asOf} ${time}`;
+      }
+    }
+  }
+
+  // ---------- Regen und Schnee als Partikel ----------
+  const MAX_PARTICLES = isTouch ? 1300 : 2600;
+  const particles = new Float32Array(MAX_PARTICLES * 3);
+  for (let i = 0; i < particles.length; i++) particles[i] = Math.random();
+  const particleVerts = new Float32Array(MAX_PARTICLES * 6);
+  const particleBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, particleBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, particleVerts.byteLength, gl.DYNAMIC_DRAW);
+
+  // Partikel leben in einer Kiste um den Zielpunkt der Kamera; Werte 0..1 innerhalb der Kiste
+  function updateParticles(dt, time) {
+    if (precip.kind === "none" || precip.amount <= 0) return 0;
+    const count = Math.round(MAX_PARTICLES * (precip.kind === "snow" ? 0.8 : 1) * precip.amount);
+    const half = clamp(cam.dist * 0.55, 120, 900);
+    const H = half * 1.3;
+    const rain = precip.kind === "rain";
+    const fall = rain ? 1.1 : 0.12;           // Kistenhöhen pro Sekunde
+    const vy = -H * fall;
+    const vx = precip.windX * H * fall * (rain ? 1 : 2.5);
+    const vz = precip.windZ * H * fall * (rain ? 1 : 2.5);
+    const tx = cam.target[0], tz = cam.target[2];
+    const len = rain ? 0.035 : 0;
+    let o = 0;
+    for (let i = 0; i < count; i++) {
+      const j = i * 3;
+      let ux = particles[j] + (vx * dt) / (2 * half);
+      let uy = particles[j + 1] + (vy * dt) / H;
+      let uz = particles[j + 2] + (vz * dt) / (2 * half);
+      if (!rain) { ux += Math.sin(time * 1.3 + i) * 0.0008; uz += Math.cos(time * 1.1 + i * 0.7) * 0.0008; }
+      ux -= Math.floor(ux); uy -= Math.floor(uy); uz -= Math.floor(uz);
+      particles[j] = ux; particles[j + 1] = uy; particles[j + 2] = uz;
+      const x = tx + (ux - 0.5) * 2 * half, y = uy * H, z = tz + (uz - 0.5) * 2 * half;
+      particleVerts[o++] = x; particleVerts[o++] = y; particleVerts[o++] = z;
+      if (rain) {
+        particleVerts[o++] = x - vx * len; particleVerts[o++] = y - vy * len; particleVerts[o++] = z - vz * len;
+      }
+    }
+    return { count, half };
+  }
+
+  // ---------- Blitze ----------
+  let flash = 0, nextFlash = 3;
+  const flashEl = $("flash");
+  function updateFlash(dt) {
+    if (precip.thunder) {
+      nextFlash -= dt;
+      if (nextFlash <= 0) {
+        flash = 1;
+        nextFlash = Math.random() < 0.35 ? 0.15 : 4 + Math.random() * 8; // manchmal Doppelblitz
+      }
+    }
+    flash *= Math.exp(-dt * 7);
+    if (flash < 0.01) flash = 0;
+    flashEl.style.opacity = (flash * 0.45).toFixed(3);
+  }
+
+  function updateEnv(dt) {
+    const k = 1 - Math.exp(-dt * 2);
+    ["top", "bottom", "light", "ambient"].forEach((key) => {
+      for (let i = 0; i < 3; i++) env[key][i] = lerp(env[key][i], envTarget[key][i], k);
+    });
+    env.fog = lerp(env.fog, envTarget.fog, k);
+    env.snow = lerp(env.snow, envTarget.snow, k);
+    const rgb = (c) => `rgb(${c.map((v) => Math.round(v)).join(",")})`;
+    const sky = `linear-gradient(${rgb(env.top)}, ${rgb(env.bottom)})`;
+    if (sky !== lastSky) {
+      document.body.style.background = sky;
+      lastSky = sky;
+    }
+  }
+
+  // =========================================================
+  // 8. Sprache
+  // =========================================================
+  function setLang(l) {
+    lang = l;
+    const ui = D.ui[lang];
+    document.documentElement.lang = lang;
+    document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = ui[el.dataset.i18n]; });
+    document.querySelectorAll("[data-i18n-label]").forEach((el) => el.setAttribute("aria-label", ui[el.dataset.i18nLabel]));
+    document.querySelectorAll("[data-i18n-title]").forEach((el) => el.setAttribute("title", ui[el.dataset.i18nTitle]));
+    document.querySelectorAll("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
+    $("hint").textContent = isTouch ? ui.hintTouch : ui.hintMouse;
+    renderWeatherBox();
+    renderInfo();
+    hideTooltip();
+  }
+  document.querySelectorAll("[data-lang]").forEach((b) => b.addEventListener("click", () => setLang(b.dataset.lang)));
+
+  // =========================================================
+  // 9. Fehler, Größe, Zeichnen
+  // =========================================================
+  function showFatal() {
+    const box = $("error");
+    box.innerHTML = "";
+    const inner = document.createElement("div");
+    const de = document.createElement("p"); de.textContent = D.ui.de.noWebgl;
+    const en = document.createElement("p"); en.textContent = D.ui.en.noWebgl; en.lang = "en";
+    inner.append(de, en);
+    box.append(inner);
+    box.hidden = false;
+    ["weather", "hint", "info"].forEach((id) => { $(id).hidden = true; });
+    document.querySelector(".bar").hidden = true;
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  window.addEventListener("resize", resize);
+
+  const LIGHT_DIR = normalize([-0.4, 0.8, 0.45]);
+  let lastTime = performance.now();
+
+  function frame(now) {
+    const dt = Math.min((now - lastTime) / 1000, 0.1);
+    lastTime = now;
+    const time = now / 1000;
+
+    resize();
+    updateFlight(now);
+    updateEnv(dt);
+    updateFlash(dt);
+
+    const aspect = canvas.width / Math.max(canvas.height, 1);
+    const eye = eyePos();
+    viewProj = multiply(perspective(FOV, aspect, 10, 12000), lookAt(eye, cam.target, [0, 1, 0]));
+
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    // Stadt
+    const u = mainProg.u;
+    gl.useProgram(mainProg.p);
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    gl.bindBuffer(gl.ARRAY_BUFFER, sceneBuffer);
+    [3, 3, 3, 1].forEach((size, i, all) => {
+      const offset = all.slice(0, i).reduce((s, v) => s + v, 0) * 4;
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, size, gl.FLOAT, false, 40, offset);
+    });
+    gl.uniformMatrix4fv(u.uViewProj, false, new Float32Array(viewProj));
+    gl.uniform3fv(u.uEye, eye);
+    gl.uniform3fv(u.uLightDir, LIGHT_DIR);
+    gl.uniform3fv(u.uLight, env.light);
+    gl.uniform3fv(u.uAmbient, env.ambient);
+    gl.uniform3fv(u.uFogColor, env.bottom.map((v) => v / 255));
+    gl.uniform1f(u.uFogDensity, env.fog);
+    gl.uniform1f(u.uFogStart, cam.dist * 0.6);
+    gl.uniform1f(u.uHorizon0, 3000);
+    gl.uniform1f(u.uHorizon1, 6500);
+    gl.uniform1f(u.uFlash, flash * 0.35);
+    gl.uniform1f(u.uHover, hoverId);
+    gl.uniform1f(u.uSelected, selectedId);
+    gl.uniform1f(u.uSnow, env.snow);
+    gl.uniform1f(u.uTime, time);
+    gl.drawArrays(gl.TRIANGLES, 0, sceneCount);
+
+    // Regen / Schnee
+    const p = updateParticles(dt, time);
+    if (p && p.count > 0) {
+      const rain = precip.kind === "rain";
+      [1, 2, 3].forEach((i) => gl.disableVertexAttribArray(i));
+      gl.useProgram(partProg.p);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.bindBuffer(gl.ARRAY_BUFFER, particleBuffer);
+      const n = rain ? p.count * 2 : p.count;
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, particleVerts.subarray(0, n * 3));
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+      gl.uniformMatrix4fv(partProg.u.uViewProj, false, new Float32Array(viewProj));
+      const projScale = canvas.height / (2 * Math.tan(FOV / 2));
+      gl.uniform1f(partProg.u.uSize, p.half * 0.006 * projScale);
+      gl.uniform1f(partProg.u.uRound, rain ? 0 : 1);
+      gl.uniform4fv(partProg.u.uColor, rain ? [0.82, 0.86, 0.93, 0.55] : [1, 1, 1, 0.9]);
+      gl.drawArrays(rain ? gl.LINES : gl.POINTS, 0, n);
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  // =========================================================
+  // Start
+  // =========================================================
+  setLang(lang);
+
+  const testKey = new URLSearchParams(location.search).get("wetter");
+  if (testKey && Object.prototype.hasOwnProperty.call(D.testWeather, testKey)) {
+    const code = D.testWeather[testKey];
+    weather = { code, test: true };
+    applyWeatherScene(code, 15, 270);
+    renderWeatherBox();
+  } else {
+    loadWeather();
+    setInterval(loadWeather, 15 * 60 * 1000);
+  }
+
+  requestAnimationFrame(frame);
+})();
