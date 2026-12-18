@@ -23,6 +23,12 @@
     return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0];
   }
 
+  // Parallelprojektion (für die Schattenkarte: Sonnenstrahlen sind parallel)
+  function ortho(l, r, b, t, n, f) {
+    return [2 / (r - l), 0, 0, 0, 0, 2 / (t - b), 0, 0, 0, 0, -2 / (f - n), 0,
+      -(r + l) / (r - l), -(t + b) / (t - b), -(f + n) / (f - n), 1];
+  }
+
   function lookAt(eye, target, up) {
     const z = normalize(sub(eye, target));
     const x = normalize(cross(up, z));
@@ -492,6 +498,31 @@
     uniform float uFogDensity; uniform float uFogStart; uniform float uHorizon0; uniform float uHorizon1;
     uniform float uFlash; uniform float uHover; uniform float uSelected; uniform float uSnow; uniform float uTime;
     uniform float uNight; // 0 = Tag, 1 = Nacht
+    // Schatten: Schattenkarte aus Sicht der Sonne
+    uniform sampler2D uShadowMap; uniform mat4 uLightMat;
+    uniform float uShadowOn; uniform float uShadowTexel; uniform float uNormalBias;
+
+    float unpackDepth(vec4 c) { return dot(c, vec4(1.0, 1.0 / 255.0, 1.0 / 65025.0, 1.0 / 16581375.0)); }
+
+    // 1 = volle Sonne, 0 = ganz im Schatten. 3×3 Proben ergeben weiche Ränder.
+    float shadowAt(vec3 p, vec3 n) {
+      if (uShadowOn < 0.5) return 1.0;
+      // Punkt ein Stück entlang der Normale verschieben, damit Flächen sich nicht selbst beschatten
+      vec4 ls = uLightMat * vec4(p + n * uNormalBias, 1.0);
+      vec3 c = ls.xyz * 0.5 + 0.5;
+      vec2 edge = min(c.xy, 1.0 - c.xy);
+      float fade = smoothstep(0.0, 0.05, min(edge.x, edge.y)); // am Rand der Karte sanft ausblenden
+      if (fade <= 0.0 || c.z > 1.0) return 1.0;
+      float lit = 0.0;
+      for (int x = -1; x <= 1; x++) {
+        for (int y = -1; y <= 1; y++) {
+          float d = unpackDepth(texture2D(uShadowMap, c.xy + vec2(float(x), float(y)) * uShadowTexel));
+          lit += step(c.z - 0.0003, d);
+        }
+      }
+      return mix(1.0, lit / 9.0, fade);
+    }
+
     // Nummern-Codes in aId: >0 Wahrzeichen, 0 sonstiges, -1 Wasser, -2 Haus, -3 beleuchteter Schiffsaufbau
     void main() {
       vec3 n = normalize(vN);
@@ -499,6 +530,7 @@
       bool water = abs(vId + 1.0) < 0.5;
       if (uSnow > 0.0 && n.y > 0.5 && !water) base = mix(base, vec3(0.95, 0.96, 1.0), uSnow);
       float diff = max(dot(n, uLightDir), 0.0);
+      if (diff > 0.0) diff *= shadowAt(vP, n);
       vec3 col = base * (uAmbient + uLight * diff);
       float brightness = min(1.0, uAmbient.g + uLight.g); // wie hell es gerade insgesamt ist
 
@@ -543,6 +575,24 @@
       gl_FragColor = vec4(col, 1.0);
     }`;
 
+  // Schattenkarte: speichert für jeden Punkt den Abstand zur Sonne, verpackt in die 4 Farbkanäle
+  const SHADOW_VS = `
+    attribute vec3 aPos;
+    uniform mat4 uLightMat; uniform mat4 uModel;
+    void main() { gl_Position = uLightMat * uModel * vec4(aPos, 1.0); }`;
+
+  const SHADOW_FS = `
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
+    precision mediump float;
+    #endif
+    void main() {
+      vec4 e = fract(gl_FragCoord.z * vec4(1.0, 255.0, 65025.0, 16581375.0));
+      e -= e.yzww * vec4(1.0 / 255.0, 1.0 / 255.0, 1.0 / 255.0, 0.0);
+      gl_FragColor = e;
+    }`;
+
   const PART_VS = `
     attribute vec3 aPos;
     uniform mat4 uViewProj; uniform float uSize;
@@ -582,10 +632,11 @@
     return { p, u };
   }
 
-  let mainProg, partProg;
+  let mainProg, partProg, shadowProg;
   try {
     mainProg = program(MAIN_VS, MAIN_FS, ["aPos", "aNormal", "aColor", "aId"]);
     partProg = program(PART_VS, PART_FS, ["aPos"]);
+    shadowProg = program(SHADOW_VS, SHADOW_FS, ["aPos"]);
   } catch (e) {
     console.error(e);
     showFatal();
@@ -605,6 +656,39 @@
   verts = sink = null; // Speicher freigeben
 
   gl.enable(gl.DEPTH_TEST);
+
+  // ---------- Schattenkarte: unsichtbares Bild, in das die Stadt aus Sicht der Sonne gezeichnet wird ----------
+  const SHADOW_SIZE = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), isTouch ? 1024 : 2048);
+  const shadowTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, SHADOW_SIZE, SHADOW_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const shadowDepth = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, shadowDepth);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, SHADOW_SIZE, SHADOW_SIZE);
+  const shadowFb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, shadowTex, 0);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, shadowDepth);
+  // Kann das Gerät das nicht, läuft das Modell einfach ohne Schatten weiter
+  const shadowsOk = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+  // Blick der Sonne: Parallelprojektion rund um den Punkt, den die Kamera gerade ansieht.
+  // Je näher die Kamera, desto kleiner der Bereich und desto schärfer die Schatten.
+  function lightMatrix(dir) {
+    const up = Math.abs(dir[1]) > 0.99 ? [0, 0, -1] : [0, 1, 0];
+    const view = lookAt([dir[0] * 2500, dir[1] * 2500, dir[2] * 2500], [0, 0, 0], up);
+    const half = clamp(cam.dist * 0.85, 250, 1400);
+    const texel = (2 * half) / SHADOW_SIZE;
+    // Mitte auf ganze Bildpunkte der Karte runden, damit die Schattenränder beim Verschieben nicht flimmern
+    const c = transform(view, [cam.target[0], cam.target[1], cam.target[2], 1]);
+    const cx = Math.round(c[0] / texel) * texel, cy = Math.round(c[1] / texel) * texel;
+    return { matrix: multiply(ortho(cx - half, cx + half, cy - half, cy + half, 500, 4500), view), texel };
+  }
 
   // =========================================================
   // 4. Kamera: kreist um einen Zielpunkt
@@ -1296,7 +1380,33 @@
     const aspect = canvas.width / Math.max(canvas.height, 1);
     const eye = eyePos();
     viewProj = multiply(perspective(FOV, aspect, 10, 12000), lookAt(eye, cam.target, [0, 1, 0]));
+    const shipList = updateShips(dt, time);
 
+    // Schatten, Schritt 1: Stadt und Schiffe aus Sicht der Sonne in die Schattenkarte zeichnen.
+    // Der flache Boden wirft keinen Schatten, er empfängt nur welchen.
+    const light = lightMatrix(day.dir);
+    const lightMat = new Float32Array(light.matrix);
+    if (shadowsOk) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb);
+      gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+      gl.clearColor(1, 1, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(shadowProg.p);
+      gl.disable(gl.BLEND);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.uniformMatrix4fv(shadowProg.u.uLightMat, false, lightMat);
+      gl.uniformMatrix4fv(shadowProg.u.uModel, false, IDENTITY);
+      drawMesh(sceneMesh);
+      shipList.forEach((s) => {
+        gl.uniformMatrix4fv(shadowProg.u.uModel, false, s.matrix);
+        drawMesh(shipMeshes[s.model]);
+      });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+
+    // Schritt 2: das eigentliche Bild
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
@@ -1320,6 +1430,13 @@
     gl.uniform1f(u.uSelected, selectedId);
     gl.uniform1f(u.uSnow, env.snow);
     gl.uniform1f(u.uTime, time);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+    gl.uniform1i(u.uShadowMap, 0);
+    gl.uniformMatrix4fv(u.uLightMat, false, lightMat);
+    gl.uniform1f(u.uShadowOn, shadowsOk ? 1 : 0);
+    gl.uniform1f(u.uShadowTexel, 1 / SHADOW_SIZE);
+    gl.uniform1f(u.uNormalBias, light.texel * 1.5);
 
     // Boden ohne Tiefentest: was später kommt, liegt sichtbar oben (Gras → Ufer → Pflaster → Straßen → Donau).
     // Geht, weil die Kamera nie unter den Boden kommt – der Boden verdeckt also nie etwas.
@@ -1332,7 +1449,7 @@
     gl.depthMask(true);
     drawMesh(sceneMesh);
     // Schiffe: jedes mit eigener Lage
-    updateShips(dt, time).forEach((s) => {
+    shipList.forEach((s) => {
       gl.uniformMatrix4fv(u.uModel, false, s.matrix);
       drawMesh(shipMeshes[s.model]);
     });

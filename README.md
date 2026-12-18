@@ -30,7 +30,7 @@ Eine Web-App für Touristen und Besucher. Sie zeigt die Altstadt mit der Donau a
 - **Wetter ausprobieren:** Ein Menü zeigt jede Wetterart auch ohne das echte Wetter, gut für Vorführungen. „Live-Wetter“ schaltet zurück.
 - **Liste der Wahrzeichen** (☰) und **schwebende Namen** über den Gebäuden (🏷️, ein- und ausblendbar)
 - **Fließende Donau** mit Wellen und Strömungsstreifen, dazu **fahrende Schiffe**: Ausflugsschiffe und Lastkähne in beiden Richtungen, unter der Brücke hindurch
-- **Tag und Nacht:** Der Regler „Tageszeit“ stellt die Uhrzeit ein, „Jetzt“ zeigt die echte Uhrzeit. Die Sonne steht wie heute in Ingolstadt. In der Dämmerung wird es orange, nachts leuchten Fenster, und bei klarem Himmel sind Sterne zu sehen.
+- **Tag und Nacht:** Der Regler „Tageszeit“ stellt die Uhrzeit ein, „Jetzt“ zeigt die echte Uhrzeit. Die Sonne steht wie heute in Ingolstadt, und Häuser, Bäume, Brücke und Schiffe werfen Schatten. In der Dämmerung wird es orange, nachts leuchten Fenster, und bei klarem Himmel sind Sterne zu sehen.
 - **Deutsch und Englisch** per Umschalter
 
 **Starten**
@@ -44,6 +44,7 @@ Eine Web-App für Touristen und Besucher. Sie zeigt die Altstadt mit der Donau a
 
 - nur HTML, CSS und JavaScript, **ohne externe Bibliotheken**
 - 3D mit WebGL, alle Mathematik für Kamera, Licht und Anklicken selbst geschrieben
+- Schatten mit einer Schattenkarte (Shadow Mapping): Die Stadt wird zuerst unsichtbar aus Sicht der Sonne gezeichnet. So weiß jeder Bildpunkt, ob etwas zwischen ihm und der Sonne steht.
 - Sonnenstand mit einer vereinfachten Sonnenformel, berechnet aus dem Breitengrad von Ingolstadt, dem heutigen Datum und der Uhrzeit
 - Wetterdaten von [Open-Meteo](https://open-meteo.com/): kostenlos, ohne Anmeldung und ohne Schlüssel
 
@@ -62,6 +63,6 @@ Eine Web-App für Touristen und Besucher. Sie zeigt die Altstadt mit der Donau a
 - Tag und Nacht:
   - Der Sonnenstand ist eine gute Näherung, aber nicht minutengenau.
   - Damit das Modell im Winter nicht zu matt wirkt, fällt das Licht immer aus mindestens etwa 30° Höhe ein.
-  - Es gibt keine Schatten.
+  - Die Schatten sind wegen der Mindesthöhe von 30° kürzer als in echt. Weit weg vom Bildmittelpunkt werden sie sanft ausgeblendet.
   - Die Uhrzeit kommt vom Rechner. Sie stimmt also nur, wenn dort die deutsche Zeitzone eingestellt ist.
 - Der Browser muss WebGL können. Das schaffen alle aktuellen Versionen von Chrome, Edge, Firefox und Safari.
